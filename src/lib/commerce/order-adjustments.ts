@@ -165,6 +165,7 @@ export async function createCancellationAdjustment(
         ownerId: input.ownerId,
         inventoryItemId: entry.line.inventoryItemId,
         quantityChange: entry.quantity,
+        incomingUnitCost: entry.line.unitCost ?? undefined,
         reason: "Order cancellation",
         orderId: input.orderId,
         orderItemId: entry.line.id,

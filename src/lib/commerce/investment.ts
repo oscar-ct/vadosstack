@@ -12,6 +12,9 @@ export async function recordInventoryPurchase(
     idempotencyKey: string;
     submissionHash: string;
     notes?: string;
+    supplierName?: string;
+    purchasedOn?: Date;
+    reference?: string;
   },
 ) {
   // Workspaces created after the migration start with zero prior spending.

@@ -12,6 +12,8 @@ const historyInput = z
   .object({
     pageSize: z.union([z.literal(10), z.literal(25), z.literal(50)]).default(10),
     locationId: z.string().max(200).default(""),
+    inventoryItemId: z.string().max(200).optional(),
+    purchasesOnly: z.boolean().optional(),
     from: z.iso.datetime().optional(),
     until: z.iso.datetime().optional(),
     page: z.number().int().min(1).max(100000).default(1),
@@ -42,6 +44,8 @@ export async function getInventoryStockHistoryAction(raw: z.input<typeof history
   if (input.from && input.until && new Date(input.until) <= new Date(input.from))
     throw new Error("Choose an end date on or after the start date.");
   const where: Prisma.InventoryStockMovementWhereInput = {
+    ...(input.inventoryItemId ? { inventoryItemId: input.inventoryItemId } : {}),
+    ...(input.purchasesOnly ? { investment: { is: { kind: "Purchase" } } } : {}),
     ownerId: auth.workspaceId,
     inventoryItem: { ownerId: auth.workspaceId },
     reason:
@@ -98,6 +102,7 @@ export async function getInventoryStockHistoryAction(raw: z.input<typeof history
     take: pageSize,
     skip: (page - 1) * pageSize,
     include: {
+      investment: true,
       inventoryItem: { select: { product: true, sku: true, location: { select: { name: true } } } },
       ...(can(auth.membership, "orders.view") ? { order: { select: { id: true, orderNumber: true } } } : {}),
     },

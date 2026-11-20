@@ -30,6 +30,13 @@ type Movement = {
   createdAt: Date;
   order?: { id: string; orderNumber: string } | null;
   actorName?: string | null;
+  investment?: {
+    unitCost: Prisma.Decimal | null;
+    amount: Prisma.Decimal;
+    supplierName?: string | null;
+    purchasedOn?: Date | null;
+    reference: string | null;
+  } | null;
   inventoryItem: { product: string; sku: string | null; location: { name: string } | null };
 };
 
@@ -47,6 +54,15 @@ export function formatStockHistoryEntry(movement: Movement, locations: Map<strin
   return {
     id: movement.id,
     order: movement.order ?? null,
+    purchase: movement.investment
+      ? {
+          unitCost: movement.investment.unitCost === null ? null : Number(movement.investment.unitCost),
+          total: Number(movement.investment.amount),
+          supplier: movement.investment.supplierName ?? null,
+          purchasedOn: movement.investment.purchasedOn?.toISOString().slice(0, 10) ?? null,
+          reference: movement.investment.reference,
+        }
+      : null,
     actorName: movement.actorName ?? null,
     product: savedProduct ?? movement.inventoryItem.product,
     sku: savedProduct ? stringValue("sku") : movement.inventoryItem.sku,

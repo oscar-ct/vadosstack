@@ -32,7 +32,6 @@ export function isMatchingTransferDestination(source: TransferItem, destination:
     destination.itemStatus === "Active" &&
     destination.location !== source.location &&
     destination.productId === source.productId &&
-    destination.unit === source.unit &&
-    Number(destination.cost) === Number(source.cost)
+    destination.unit === source.unit
   );
 }

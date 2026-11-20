@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { WorkspaceLink } from "@/components/workspace-path-provider";
 import { addCalendarDays, businessDateKey, businessDayStart, formatBusinessDate } from "@/lib/business-time";
 import { type StockHistoryEntry, type StockHistoryFilter, stockHistoryChangeTone } from "@/lib/commerce/stock-history";
-import { cn } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 
 import { getInventoryStockHistoryAction } from "../history-actions";
 
@@ -67,6 +67,14 @@ function HistoryEntry({ entry }: { entry: StockHistoryEntry }) {
         <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_1rem] items-start gap-x-3 gap-y-2 rounded-md px-3 py-3 transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:grid-cols-[minmax(0,1fr)_6rem_7rem_1rem] [&::-webkit-details-marker]:hidden">
           <div className="min-w-0">
             <h4 className="break-words font-medium text-sm leading-5">{entry.product}</h4>
+            {entry.purchase ? (
+              <p className="mt-1 text-xs tabular-nums">
+                {entry.purchase.unitCost == null
+                  ? "Unit cost not recorded"
+                  : `${formatCurrency(entry.purchase.unitCost)} each`}{" "}
+                · {formatCurrency(entry.purchase.total)} purchased
+              </p>
+            ) : null}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs leading-5">
               <span className="font-medium text-foreground/80">{reasonLabels[entry.reason] ?? entry.reason}</span>
               <time dateTime={entry.createdAt} title={formatBusinessDate(entry.createdAt, "PPP p", timeZone)}>
@@ -123,6 +131,28 @@ function HistoryEntry({ entry }: { entry: StockHistoryEntry }) {
         </summary>
         <div className="mx-3 mb-3 grid gap-3 rounded-lg bg-muted/40 p-3 text-xs">
           <dl className="grid gap-x-5 gap-y-2 sm:grid-cols-2">
+            {entry.purchase ? (
+              <>
+                <div>
+                  <dt className="text-muted-foreground">Supplier</dt>
+                  <dd>{entry.purchase.supplier ?? "Not recorded"}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Purchase date</dt>
+                  <dd>
+                    {entry.purchase.purchasedOn ? (
+                      <BusinessDateTime value={entry.purchase.purchasedOn} dateOnly />
+                    ) : (
+                      "Not recorded"
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Receipt / reference</dt>
+                  <dd>{entry.purchase.reference || "Not recorded"}</dd>
+                </div>
+              </>
+            ) : null}
             <div>
               <dt className="text-muted-foreground">Recorded by</dt>
               <dd className="mt-0.5">{entry.actorName ?? (imported ? "System import" : "Not recorded")}</dd>
@@ -202,9 +232,11 @@ const selectClass = "h-9 min-w-0 w-full rounded-lg border bg-background px-2.5 t
 export function StockHistory({
   open,
   onOpenChange: setOpen,
+  inventoryItemId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  inventoryItemId?: string;
 }) {
   const timeZone = useBusinessTimeZone();
   const id = React.useId();
@@ -232,10 +264,12 @@ export function StockHistory({
     setData(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     getInventoryStockHistoryAction({
+      inventoryItemId,
+      purchasesOnly: Boolean(inventoryItemId),
       page,
       pageSize,
       query,
-      filter,
+      filter: inventoryItemId ? "activity" : filter,
       locationId,
       ...dateBounds(range, from, to, timeZone),
     })
@@ -254,7 +288,7 @@ export function StockHistory({
     return () => {
       active = false;
     };
-  }, [open, page, pageSize, query, filter, locationId, range, from, to, reload, timeZone]);
+  }, [open, page, pageSize, query, filter, locationId, range, from, to, reload, timeZone, inventoryItemId]);
   const groups = React.useMemo(() => {
     const days = new Map<string, StockHistoryEntry[]>();
     for (const entry of data?.entries ?? []) {
@@ -284,7 +318,7 @@ export function StockHistory({
         className="flex h-dvh max-h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[85svh] sm:max-h-[900px] sm:w-[calc(100vw-3rem)] sm:max-w-4xl sm:rounded-xl"
       >
         <DialogHeader className="shrink-0 gap-1 border-b px-4 py-4 pr-12 sm:px-5">
-          <DialogTitle>Stock history</DialogTitle>
+          <DialogTitle>{inventoryItemId ? "Purchase history" : "Stock history"}</DialogTitle>
           <DialogDescription>Track stock changes across your inventory locations.</DialogDescription>
         </DialogHeader>
         <form
@@ -330,14 +364,14 @@ export function StockHistory({
               </Label>
               <select
                 id={`${id}-activity`}
-                value={filter}
+                value={inventoryItemId ? "activity" : filter}
                 className={selectClass}
                 onChange={(event) => {
                   setFilter(event.target.value as StockHistoryFilter);
                   setPage(1);
                 }}
               >
-                {filterOptions.map(([value, label]) => (
+                {(inventoryItemId ? [["activity", "Purchase receipts"]] : filterOptions).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
                   </option>

@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 
+import { averageInventoryCost } from "./inventory-cost";
+
 export class CommerceError extends Error {}
 
 export async function commerceTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -42,6 +44,7 @@ export async function adjustStock(
     orderItemId?: string;
     notes?: string;
     idempotencyKey?: string;
+    incomingUnitCost?: Prisma.Decimal.Value;
   },
 ) {
   if (!input.quantityChange) return;
@@ -57,7 +60,13 @@ export async function adjustStock(
     throw new CommerceError("Insufficient stock or inventory item unavailable. Refresh and try again.");
   const item = await tx.inventoryItem.findUniqueOrThrow({
     where: { id: input.inventoryItemId },
-    select: { stock: true },
+    select: { stock: true, cost: true },
   });
-  await tx.inventoryStockMovement.create({ data: { ...input, balanceAfter: item.stock } });
+  const { incomingUnitCost, ...movement } = input;
+  const unitCost = new Prisma.Decimal(input.quantityChange > 0 ? (incomingUnitCost ?? item.cost) : item.cost);
+  if (input.quantityChange > 0 && incomingUnitCost !== undefined) {
+    const cost = averageInventoryCost(item.stock - input.quantityChange, item.cost, input.quantityChange, unitCost);
+    await tx.inventoryItem.update({ where: { id: input.inventoryItemId }, data: { cost } });
+  }
+  await tx.inventoryStockMovement.create({ data: { ...movement, unitCost, balanceAfter: item.stock } });
 }

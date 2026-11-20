@@ -466,6 +466,7 @@ export async function saveReturnRefundAction(
             ownerId: workspaceId,
             inventoryItemId: original.inventoryItemId,
             quantityChange: line.quantity,
+            incomingUnitCost: original.unitCost ?? undefined,
             reason: "Return",
             notes: returnRecord.returnNumber,
             orderId,

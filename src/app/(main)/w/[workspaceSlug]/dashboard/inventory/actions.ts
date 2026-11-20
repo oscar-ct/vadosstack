@@ -1,6 +1,6 @@
 "use server";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { getPermittedDashboardAuthorization } from "@/lib/authorization";
@@ -73,7 +73,37 @@ export async function saveInventoryItemAction(
   const workspaceId = authorization.workspaceId;
 
   try {
+    if (
+      !itemId &&
+      (!optionalString(formData.get("location")) || String(formData.get("location")).trim() === "Unassigned")
+    )
+      throw new InventoryActionError("Select a location before creating this item.");
     const nonnegativeInt = z.number().int().min(0).max(1_000_000_000);
+    const purchases =
+      !itemId && formData.has("initialPurchases")
+        ? parseCommerceInput(
+            z
+              .array(
+                z.object({
+                  quantity: z.number().int().min(1).max(1_000_000),
+                  unitCost: amountSchema,
+                  supplier: z.string().trim().max(200),
+                  purchasedOn: z.union([z.iso.date(), z.literal("")]),
+                  reference: z.string().trim().max(200),
+                }),
+              )
+              .max(1000),
+            JSON.parse(String(formData.get("initialPurchases"))),
+          )
+        : null;
+    const purchaseStock = purchases?.reduce((sum, purchase) => sum + purchase.quantity, 0) ?? 0;
+    if (purchaseStock > 1_000_000_000) throw new InventoryActionError("Combined quantity is too large.");
+    const purchaseTotal = purchases?.reduce(
+      (sum, purchase) => sum.plus(new Prisma.Decimal(purchase.unitCost).times(purchase.quantity)),
+      new Prisma.Decimal(0),
+    );
+    const purchaseAverage =
+      purchaseStock && purchaseTotal ? purchaseTotal.div(purchaseStock).toDecimalPlaces(10) : new Prisma.Decimal(0);
     const data = parseCommerceInput(
       z.object({
         product: z.string().trim().min(1).max(500),
@@ -95,10 +125,10 @@ export async function saveInventoryItemAction(
         product: formData.get("product"),
         sku: optionalString(formData.get("sku")),
         description: optionalString(formData.get("description")),
-        stock: Number(formData.get("stock")),
+        stock: purchases ? purchaseStock : Number(formData.get("stock")),
         reorderPoint: Number(formData.get("reorderPoint")),
         maxStock: Number(formData.get("maxStock")),
-        cost: Number(formData.get("cost")),
+        cost: purchases ? 0 : Number(formData.get("cost")),
         unitPrice: Number(formData.get("unitPrice")),
         taxable: formData.get("taxable") === "true",
         unit: optionalString(formData.get("unit")) ?? "each",
@@ -120,6 +150,10 @@ export async function saveInventoryItemAction(
         throw new InventoryActionError("Inventory changed since you opened this form. Refresh before saving.");
       if (existing && data.stock !== existing.stock)
         throw new InventoryActionError("Use a stock adjustment to receive, count, or remove inventory.");
+      if (existing && data.cost !== Number(Number(existing.cost).toFixed(2)))
+        throw new InventoryActionError(
+          "Average unit cost is calculated from stock receipts. Use Receive stock to record a purchase.",
+        );
       if (existing) {
         const linked =
           existing.stock !== 0 ||
@@ -131,13 +165,10 @@ export async function saveInventoryItemAction(
         });
         if (
           (linked || shared > 0) &&
-          (data.product !== existing.product ||
-            data.sku !== existing.sku ||
-            data.unit !== existing.unit ||
-            data.barcode !== existing.barcode)
+          (data.sku !== existing.sku || data.unit !== existing.unit || data.barcode !== existing.barcode)
         )
           throw new InventoryActionError(
-            "Product name, SKU, unit, and barcode are locked after stock or history is recorded. Create a new item for a different product.",
+            "SKU, unit, and barcode are locked after stock or history is recorded. You can rename this item, or create a new item for a different product.",
           );
       }
       const categoryName = requiredString(formData.get("category"), "Category");
@@ -161,24 +192,62 @@ export async function saveInventoryItemAction(
       const saved = existing
         ? await tx.inventoryItem.update({
             where: { id: existing.id },
-            data: { ...productData, categoryId: category?.id ?? null, locationId: location?.id ?? null },
+            data: {
+              ...productData,
+              cost: existing.cost,
+              categoryId: category?.id ?? null,
+              locationId: location?.id ?? null,
+            },
           })
         : await tx.inventoryItem.create({
             data: {
               ...productData,
               stock,
+              ...(purchases ? { cost: purchaseAverage } : {}),
               ownerId: workspaceId,
               categoryId: category?.id ?? null,
               locationId: location?.id ?? null,
             },
           });
-      if (!existing || existing.locationId !== saved.locationId) {
+      if (!existing && purchases) {
+        let balance = 0;
+        for (const [index, purchase] of purchases.entries()) {
+          balance += purchase.quantity;
+          const movement = await tx.inventoryStockMovement.create({
+            data: {
+              ownerId: workspaceId,
+              inventoryItemId: saved.id,
+              quantityChange: purchase.quantity,
+              balanceAfter: balance,
+              unitCost: purchase.unitCost,
+              reason: "Receive",
+              actorUserId: authorization.principal.user.id,
+              notes: "Initial purchase",
+            },
+          });
+          await recordInventoryPurchase(tx, {
+            ownerId: workspaceId,
+            inventoryItemId: saved.id,
+            stockMovementId: movement.id,
+            quantity: purchase.quantity,
+            unitCost: purchase.unitCost,
+            supplierName: purchase.supplier || undefined,
+            purchasedOn: purchase.purchasedOn ? new Date(`${purchase.purchasedOn}T00:00:00.000Z`) : undefined,
+            reference: purchase.reference || undefined,
+            actorUserId: authorization.principal.user.id,
+            idempotencyKey: `initial:${saved.id}:${index}`,
+            submissionHash: `initial:${saved.id}:${index}`,
+            notes: "Initial stock acquisition",
+          });
+        }
+      } else if (!existing || existing.locationId !== saved.locationId) {
         const movement = await tx.inventoryStockMovement.create({
           data: {
             ownerId: workspaceId,
             inventoryItemId: saved.id,
             quantityChange: existing ? 0 : stock,
             balanceAfter: saved.stock,
+            unitCost: saved.cost,
             reason: existing ? "Location changed" : "Opening balance",
             notes: existing
               ? `${existing.locationId ?? "Unassigned"} -> ${saved.locationId ?? "Unassigned"}`
@@ -193,12 +262,33 @@ export async function saveInventoryItemAction(
             stockMovementId: movement.id,
             quantity: stock,
             unitCost: data.cost,
+            supplierName: data.vendor ?? undefined,
+            purchasedOn: optionalString(formData.get("purchasedOn"))
+              ? new Date(`${parseCommerceInput(z.iso.date(), formData.get("purchasedOn"))}T00:00:00.000Z`)
+              : undefined,
+            reference: parseCommerceInput(z.string().trim().max(200), String(formData.get("purchaseReference") ?? "")),
             actorUserId: authorization.principal.user.id,
             idempotencyKey: `initial:${saved.id}`,
             submissionHash: `initial:${saved.id}`,
             notes: "Initial stock acquisition at recorded item cost",
           });
       }
+      const renamedLocations =
+        existing && existing.product !== data.product
+          ? await tx.inventoryItem.findMany({
+              where: { ownerId: workspaceId, productId: existing.productId, id: { not: existing.id } },
+              select: { id: true, product: true },
+            })
+          : [];
+      if (existing && renamedLocations.length)
+        await tx.inventoryItem.updateMany({
+          where: {
+            ownerId: workspaceId,
+            productId: existing.productId,
+            id: { in: renamedLocations.map((record) => record.id) },
+          },
+          data: { product: data.product },
+        });
       await recordAuthorizationAuditEvent(
         {
           workspaceId,
@@ -207,6 +297,19 @@ export async function saveInventoryItemAction(
           action: existing ? "inventory.update" : "inventory.create",
           targetType: "InventoryItem",
           targetId: saved.id,
+          ...(existing && existing.product !== data.product
+            ? {
+                metadata: {
+                  productId: existing.productId,
+                  fieldChanges: [{ field: "product", before: existing.product, after: data.product }],
+                  renamedLocations: renamedLocations.map((record) => ({
+                    id: record.id,
+                    before: record.product,
+                    after: data.product,
+                  })),
+                },
+              }
+            : {}),
         },
         tx,
       );

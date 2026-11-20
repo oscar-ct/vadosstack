@@ -5,6 +5,7 @@ import * as React from "react";
 import { Boxes, MapPin, MoreHorizontal, Plus, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useBusinessTimeZone } from "@/components/business-time";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,11 +39,14 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceRouter as useRouter } from "@/components/workspace-path-provider";
-import type { InventoryOptionSummary } from "@/lib/commerce/inventory-options";
+import { businessDateKey } from "@/lib/business-time";
+import { type InventoryOptionSummary, inventoryOptionName } from "@/lib/commerce/inventory-options";
 
 import type { InventoryStockRules } from "../_lib/inventory-data";
 import type { InventoryActionState } from "../actions";
 import { archiveInventoryItemAction, saveInventoryItemAction, saveInventoryStockRulesAction } from "../actions";
+import { createInventoryOptionAction } from "../option-actions";
+import { InitialPurchases } from "./initial-purchases";
 import { InventoryOptionManager } from "./inventory-option-manager";
 import {
   InventoryRecordHeader,
@@ -215,7 +219,19 @@ export function InventoryItemForm({
   stockRules?: InventoryStockRules;
 }) {
   const mode = item ? "edit" : "create";
+  const timeZone = useBusinessTimeZone();
   const router = useRouter();
+  const [selectedLocation, setSelectedLocation] = React.useState(() => {
+    if (item) return item.location;
+    const available = [...new Set(locations)].filter((name) => name !== "Unassigned");
+    return available.length === 1 ? available[0] : "";
+  });
+  const [addedLocations, setAddedLocations] = React.useState<string[]>([]);
+  const [addingLocation, setAddingLocation] = React.useState(false);
+  const [locationName, setLocationName] = React.useState("");
+  const [locationError, setLocationError] = React.useState("");
+  const [locationPending, startLocationTransition] = React.useTransition();
+  const locationOptions = [...new Set([...locations, ...addedLocations])].filter((name) => name !== "Unassigned");
   const [isTaxable, setIsTaxable] = React.useState(item?.taxable ?? true);
   const unitOptions = React.useMemo(() => {
     const currentUnit = item?.unit?.trim();
@@ -283,11 +299,21 @@ export function InventoryItemForm({
             <div className="grid min-w-0 gap-5">
               <InventoryRecordSection
                 title="Product information"
-                description="Descriptions and category changes apply to future activity."
+                description="Name changes apply across this product’s locations and to future activity. Saved historical details stay unchanged."
               >
+                <div className="grid min-w-0 gap-2" data-inventory-field="product">
+                  <Label htmlFor={`inventory-${mode}-product`}>Product name</Label>
+                  <Input
+                    id={`inventory-${mode}-product`}
+                    name="product"
+                    defaultValue={item?.product ?? ""}
+                    maxLength={500}
+                    placeholder="Wireless Headphones Pro"
+                    required
+                  />
+                </div>
                 {item?.identityLocked ? (
                   <>
-                    <input type="hidden" name="product" value={item.product} />
                     <input type="hidden" name="sku" value={item.sku} />
                     <input type="hidden" name="unit" value={item.unit} />
                     <input type="hidden" name="barcode" value={item.barcode ?? ""} />
@@ -302,18 +328,6 @@ export function InventoryItemForm({
                 ) : (
                   <>
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="grid min-w-0 gap-2" data-inventory-field="product">
-                        <Label htmlFor={`inventory-${mode}-product`}>Product name</Label>
-                        <Input
-                          id={`inventory-${mode}-product`}
-                          readOnly={item?.identityLocked}
-                          className={item?.identityLocked ? "bg-muted text-muted-foreground" : undefined}
-                          name="product"
-                          defaultValue={item?.product ?? ""}
-                          placeholder="Wireless Headphones Pro"
-                          required
-                        />
-                      </div>
                       <div className="grid min-w-0 gap-2" data-inventory-field="sku">
                         <Label htmlFor={`inventory-${mode}-sku`}>SKU</Label>
                         <Input
@@ -374,7 +388,7 @@ export function InventoryItemForm({
                 </div>
                 <div className="grid min-w-0 gap-2" data-inventory-field="category">
                   <Label htmlFor={`inventory-${mode}-category`}>Category</Label>
-                  <Select name="category" defaultValue={item?.category ?? categories[0] ?? "Uncategorized"}>
+                  <Select name="category" defaultValue={item?.category ?? "Uncategorized"}>
                     <SelectTrigger id={`inventory-${mode}-category`} className="w-full">
                       <SelectValue placeholder="Select category" />
                     </SelectTrigger>
@@ -426,29 +440,27 @@ export function InventoryItemForm({
                       placeholder="0.00"
                     />
                   </div>
-                  <div className="grid min-w-0 gap-2" data-inventory-field="cost">
-                    <Label htmlFor={`inventory-${mode}-cost`}>Current unit cost</Label>
-                    <Input
-                      id={`inventory-${mode}-cost`}
-                      name="cost"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      defaultValue={formatMoneyInputValue(item?.cost)}
-                      onBlur={formatMoneyInputOnBlur}
-                      placeholder="0.00"
-                    />
+                  {item ? (
+                    <div className="grid min-w-0 gap-2" data-inventory-field="cost">
+                      <Label>Average unit cost</Label>
+                      <input type="hidden" name="cost" value={item.cost.toFixed(2)} />
+                      <p className="py-2 text-sm">${item.cost.toFixed(2)}</p>
+                      <p className="text-muted-foreground text-xs">
+                        Last purchase:{" "}
+                        {item.lastPurchaseCost == null ? "Not recorded" : `$${item.lastPurchaseCost.toFixed(2)}`}
+                      </p>
+                      <p className="text-muted-foreground text-xs">
+                        Calculated from stock receipts. Receive stock to record a new purchase.
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+                {item ? (
+                  <div className="grid min-w-0 gap-2" data-inventory-field="vendor">
+                    <Label htmlFor={`inventory-${mode}-vendor`}>Preferred supplier</Label>
+                    <Input id={`inventory-${mode}-vendor`} name="vendor" defaultValue={item.vendor ?? ""} />
                   </div>
-                </div>
-                <div className="grid min-w-0 gap-2" data-inventory-field="vendor">
-                  <Label htmlFor={`inventory-${mode}-vendor`}>Supplier</Label>
-                  <Input
-                    id={`inventory-${mode}-vendor`}
-                    name="vendor"
-                    defaultValue={item?.vendor ?? ""}
-                    placeholder="Supplier"
-                  />
-                </div>
+                ) : null}
                 <div className="grid items-start gap-4">
                   <div
                     className="flex min-h-16 items-center justify-between gap-3 rounded-md px-3 py-2"
@@ -463,44 +475,123 @@ export function InventoryItemForm({
                   </div>
                 </div>
               </InventoryRecordSection>
+              {!item ? (
+                <InventoryRecordSection
+                  title="Initial purchases"
+                  description="Record each purchase separately. Stock and average cost are combined automatically."
+                >
+                  <InitialPurchases today={businessDateKey(new Date(), timeZone)} />
+                </InventoryRecordSection>
+              ) : null}
               <InventoryRecordSection title="Inventory settings" description="Applies to this location’s record.">
                 {!item || item.locationLocked === false ? (
                   <div className="grid min-w-0 gap-2" data-inventory-field="location">
                     <Label htmlFor={`inventory-${mode}-location`}>Location</Label>
-                    <Select name="location" defaultValue={item?.location ?? locations[0] ?? "Unassigned"}>
+                    <Select
+                      name="location"
+                      value={selectedLocation}
+                      onValueChange={setSelectedLocation}
+                      required={!item}
+                    >
                       <SelectTrigger id={`inventory-${mode}-location`} className="w-full">
                         <SelectValue placeholder="Select location" />
                       </SelectTrigger>
                       <SelectContent align="start" position="popper">
                         <SelectGroup>
-                          <SelectItem value="Unassigned">Unassigned</SelectItem>
-                          {locations
-                            .filter((location) => location !== "Unassigned")
-                            .map((location) => (
-                              <SelectItem key={location} value={location}>
-                                {location}
-                              </SelectItem>
-                            ))}
+                          {item ? <SelectItem value="Unassigned">Unassigned</SelectItem> : null}
+                          {locationOptions.map((location) => (
+                            <SelectItem key={location} value={location}>
+                              {location}
+                            </SelectItem>
+                          ))}
                         </SelectGroup>
                       </SelectContent>
                     </Select>
-                  </div>
-                ) : null}
-                {!item ? (
-                  <div className="grid min-w-0 gap-2" data-inventory-field="stock">
-                    <Label htmlFor={`inventory-${mode}-stock`}>Starting available stock</Label>
-                    <Input
-                      id={`inventory-${mode}-stock`}
-                      name="stock"
-                      type="number"
-                      min="0"
-                      step="1"
-                      defaultValue={0}
-                    />
-                    <p className="text-muted-foreground text-xs">
-                      Starting stock is recorded as an acquisition at the Cost above. For donated or other non-purchased
-                      stock, start at 0 and use Add stock → Other receipt.
-                    </p>
+                    {!item ? (
+                      <>
+                        {!locationOptions.length ? (
+                          <p className="text-muted-foreground text-xs">
+                            Add a location before creating your first item.
+                          </p>
+                        ) : null}
+                        {addingLocation ? (
+                          <div className="grid gap-2 rounded-md border p-3">
+                            <Label htmlFor="inventory-new-location">New location name</Label>
+                            <Input
+                              id="inventory-new-location"
+                              value={locationName}
+                              maxLength={100}
+                              placeholder="Main storage"
+                              onChange={(event) => setLocationName(event.target.value)}
+                              disabled={locationPending}
+                            />
+                            {locationError ? (
+                              <p role="alert" className="text-destructive text-xs">
+                                {locationError}
+                              </p>
+                            ) : null}
+                            <div className="flex gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={locationPending || !locationName.trim()}
+                                onClick={() => {
+                                  setLocationError("");
+                                  startLocationTransition(async () => {
+                                    try {
+                                      const name = inventoryOptionName("location", locationName);
+                                      const result = await createInventoryOptionAction("location", name);
+                                      if (!result.success) {
+                                        setLocationError(result.message);
+                                        return;
+                                      }
+                                      setAddedLocations((names) => [...names, name]);
+                                      setSelectedLocation(name);
+                                      setAddingLocation(false);
+                                      setLocationName("");
+                                      toast.success(result.message);
+                                      router.refresh();
+                                    } catch {
+                                      setLocationError(
+                                        "Location could not be added. Use a unique name other than Unassigned.",
+                                      );
+                                    }
+                                  });
+                                }}
+                              >
+                                {locationPending ? "Adding…" : "Save location"}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={locationPending}
+                                onClick={() => setAddingLocation(false)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                            <p className="text-muted-foreground text-xs">
+                              Saved locations remain available even if you cancel this item.
+                            </p>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="justify-self-start"
+                            onClick={() => {
+                              setAddingLocation(true);
+                              setLocationError("");
+                            }}
+                          >
+                            <Plus className="size-4" />
+                            Add location
+                          </Button>
+                        )}
+                      </>
+                    ) : null}
                   </div>
                 ) : null}
                 <div className="grid min-w-0 gap-2" data-inventory-field="itemStatus">
@@ -568,7 +659,7 @@ export function InventoryItemForm({
           <Button type="button" variant="outline" disabled={pending} onClick={onDone}>
             Cancel
           </Button>
-          <Button type="submit" disabled={pending}>
+          <Button type="submit" disabled={pending || locationPending || (!item && !selectedLocation)}>
             {pending ? "Saving…" : item ? "Save changes" : "Add item"}
           </Button>
         </div>

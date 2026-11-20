@@ -138,6 +138,7 @@ export async function receiveReturnedItemsAction(raw: z.infer<typeof receiptSche
           ownerId: auth.workspaceId,
           inventoryItemId: original.inventoryItemId,
           quantityChange: line.quantity,
+          incomingUnitCost: original.item.unitCost ?? undefined,
           reason: "Return",
           notes: record.returnNumber,
           orderId: input.orderId,

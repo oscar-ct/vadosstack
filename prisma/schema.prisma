@@ -1118,6 +1118,7 @@ model InventoryStockMovement {
   investment         InventoryInvestmentEntry?
   physicalReturnItem OrderReturnReceiptItem?
   quantityChange     Int
+  unitCost           Decimal?                  @db.Decimal(30, 10)
   reason             String
   notes              String?
   createdAt          DateTime                  @default(now())
@@ -1607,6 +1608,8 @@ model InventoryInvestmentEntry {
   createdAt       DateTime                   @default(now())
   actorUserId     String?
   reference       String?
+  supplierName    String?
+  purchasedOn     DateTime?                  @db.Date
   notes           String?
   evidence        Json?
   estimated       Boolean                    @default(false)

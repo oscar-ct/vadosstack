@@ -21,6 +21,9 @@ const adjustmentSchema = z
     kind: z.enum(["Receive", "Damage", "Lost", "Stolen", "Count", "Transfer"]),
     receiptType: z.enum(["Purchase", "Other"]).optional(),
     acquisitionUnitCost: amountSchema.optional(),
+    supplierName: z.string().trim().max(200).optional(),
+    purchasedOn: z.iso.date().optional(),
+    reference: z.string().trim().max(200).optional(),
     quantity: z.number().int().min(0).max(1000000),
     destinationItemId: z.string().min(1).optional(),
     destinationLocationId: z.string().min(1).optional(),
@@ -53,7 +56,14 @@ export async function adjustInventoryStockAction(raw: z.infer<typeof adjustmentS
       (!input.receiptType || (input.receiptType === "Purchase" && input.acquisitionUnitCost === undefined))
     )
       throw new CommerceError("Choose Purchase or Other receipt and enter the acquisition cost for purchases.");
-    if (input.kind !== "Receive" && (input.receiptType || input.acquisitionUnitCost !== undefined))
+    if (
+      input.kind !== "Receive" &&
+      (input.receiptType ||
+        input.acquisitionUnitCost !== undefined ||
+        input.supplierName ||
+        input.purchasedOn ||
+        input.reference)
+    )
       throw new CommerceError("Purchase details apply only to received stock.");
     const preview = previewStockAdjustment(input.kind, item.stock, input.quantity);
     if (!preview.valid) throw new CommerceError(preview.error);
@@ -73,7 +83,6 @@ export async function adjustInventoryStockAction(raw: z.infer<typeof adjustmentS
           itemStatus: "Active",
           productId: item.productId,
           unit: item.unit,
-          cost: item.cost,
         },
         take: 2,
       });
@@ -140,7 +149,14 @@ export async function adjustInventoryStockAction(raw: z.infer<typeof adjustmentS
     };
     if (quantityChange === 0) {
       await tx.inventoryStockMovement.create({ data: { ...metadata, quantityChange: 0, balanceAfter: item.stock } });
-    } else await adjustStock(tx, { ...metadata, quantityChange });
+    } else
+      await adjustStock(tx, {
+        ...metadata,
+        quantityChange,
+        ...(input.kind === "Receive"
+          ? { incomingUnitCost: input.receiptType === "Purchase" ? input.acquisitionUnitCost : 0 }
+          : {}),
+      });
     if (input.kind === "Receive" && input.receiptType === "Purchase") {
       const movement = await tx.inventoryStockMovement.findUniqueOrThrow({
         where: { ownerId_idempotencyKey: { ownerId: auth.workspaceId, idempotencyKey: input.submissionKey } },
@@ -155,6 +171,9 @@ export async function adjustInventoryStockAction(raw: z.infer<typeof adjustmentS
         idempotencyKey: input.submissionKey,
         submissionHash: signature,
         notes: input.notes,
+        supplierName: input.supplierName,
+        purchasedOn: input.purchasedOn ? new Date(`${input.purchasedOn}T00:00:00.000Z`) : undefined,
+        reference: input.reference,
       });
     }
     if (input.kind === "Transfer") {
@@ -170,11 +189,12 @@ export async function adjustInventoryStockAction(raw: z.infer<typeof adjustmentS
           { ...destination, location: destination.locationId },
         )
       )
-        throw new CommerceError("Choose the same product and unit cost at a different location.");
+        throw new CommerceError("Choose the same product and unit at a different location.");
       await adjustStock(tx, {
         ...metadata,
         inventoryItemId: destination.id,
         quantityChange: input.quantity,
+        incomingUnitCost: item.cost,
         idempotencyKey: `${input.submissionKey}:destination`,
       });
     }
@@ -220,7 +240,6 @@ export async function getStockTransferLocationsAction(inventoryItemId: string) {
         ownerId: auth.workspaceId,
         productId: source.productId,
         unit: source.unit,
-        cost: source.cost,
         itemStatus: "Active",
         ...(source.locationId ? { locationId: { not: source.locationId } } : {}),
       },

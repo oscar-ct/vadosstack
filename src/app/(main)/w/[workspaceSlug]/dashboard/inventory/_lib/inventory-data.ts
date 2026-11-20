@@ -35,6 +35,7 @@ export async function getInventoryItems(
     include: {
       category: true,
       location: true,
+      investments: { where: { kind: "Purchase" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 },
       _count: { select: { orderItems: true, returnItems: true, stockMovements: true } },
     },
     orderBy: [{ product: "asc" }, { id: "asc" }],
@@ -44,6 +45,8 @@ export async function getInventoryItems(
     ? await prisma.inventoryItem.findMany({
         where: { ownerId, productId: { in: [...new Set(items.map((item) => item.productId))] } },
         select: {
+          id: true,
+          cost: true,
           productId: true,
           stock: true,
           itemStatus: true,
@@ -53,6 +56,7 @@ export async function getInventoryItems(
             where: { order: { orderStatus: "Active" } },
             select: {
               quantity: true,
+              unitCost: true,
               shippedQuantity: true,
               returnItems: { select: { returnQuantity: true } },
               adjustmentItems: {
@@ -113,6 +117,21 @@ export async function getInventoryItems(
     salesByItem.set(orderItem.inventoryItemId, sales);
   }
   const overviews = summarizeInventoryStock(balances);
+  const onHandCosts = new Map(
+    balances.map((record) => [
+      record.id,
+      record.stock * Number(record.cost) +
+        record.orderItems.reduce((sum, line) => {
+          const cancelled = line.adjustmentItems.reduce(
+            (total, entry) => total + (entry.adjustment.kind === "Cancellation" ? entry.quantity : 0),
+            0,
+          );
+          const returned = line.returnItems.reduce((total, entry) => total + entry.returnQuantity, 0);
+          const reserved = Math.max(0, line.quantity - cancelled - Math.max(line.shippedQuantity, returned));
+          return sum + reserved * Number(line.unitCost ?? record.cost);
+        }, 0),
+    ]),
+  );
   return items.map((item) => ({
     id: item.id,
     productId: item.productId,
@@ -137,6 +156,8 @@ export async function getInventoryItems(
     location: item.location?.name ?? "Unassigned",
     unit: item.unit,
     cost: Number(item.cost),
+    inventoryCostOnHand: onHandCosts.get(item.id),
+    lastPurchaseCost: item.investments[0]?.unitCost == null ? undefined : Number(item.investments[0].unitCost),
     unitPrice: Number(item.unitPrice),
     taxable: item.taxable,
     taxRate: Number(item.taxRate),

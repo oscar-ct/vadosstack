@@ -71,6 +71,8 @@ export type InventoryItem = {
   barcode?: string;
   category: string;
   cost: number;
+  lastPurchaseCost?: number;
+  inventoryCostOnHand?: number;
   description: string;
   id: string;
   itemStatus: "Active" | "Inactive";
@@ -286,7 +288,7 @@ function StockLevel({ item, stockRules }: { item: InventoryItem; stockRules: Inv
   );
 }
 
-function InventoryItemViewFields({ item }: { item: InventoryItem }) {
+function InventoryItemViewFields({ item, onPurchaseHistory }: { item: InventoryItem; onPurchaseHistory?: () => void }) {
   return (
     <div className={inventoryDialogBodyClassName}>
       <div className="grid gap-5">
@@ -314,9 +316,24 @@ function InventoryItemViewFields({ item }: { item: InventoryItem }) {
               <dl className="grid gap-4">
                 <div className="grid grid-cols-2 gap-4">
                   <InventoryRecordValue label="Unit price" value={formatCurrency(item.unitPrice)} />
-                  <InventoryRecordValue label="Unit cost" value={formatCurrency(item.cost)} />
+                  <InventoryRecordValue label="Average unit cost" value={formatCurrency(item.cost)} />
                 </div>
-                <InventoryRecordValue label="Supplier" value={item.vendor} />
+                <div className="grid grid-cols-2 gap-4">
+                  <InventoryRecordValue
+                    label="Last purchase cost"
+                    value={item.lastPurchaseCost == null ? "Not recorded" : formatCurrency(item.lastPurchaseCost)}
+                  />
+                  <InventoryRecordValue
+                    label="Inventory cost on hand"
+                    value={formatCurrency(item.inventoryCostOnHand ?? item.cost * item.stock)}
+                  />
+                </div>
+                {onPurchaseHistory ? (
+                  <Button type="button" variant="link" className="h-auto justify-start p-0" onClick={onPurchaseHistory}>
+                    Purchase history
+                  </Button>
+                ) : null}
+                <InventoryRecordValue label="Preferred supplier" value={item.vendor} />
                 <div className="grid grid-cols-2 gap-4">
                   <InventoryRecordValue label="Taxable" value={item.taxable ? "Yes" : "No"} />
                 </div>
@@ -406,9 +423,9 @@ function InventoryItemDetailsDialog({
   onOpenChange: (open: boolean) => void;
   stockRules: InventoryStockRules;
 }) {
-  function adjustStock() {
+  function adjustStock(receive = false) {
     onOpenChange(false);
-    window.dispatchEvent(new CustomEvent("inventory:adjust-stock", { detail: { itemId: item.id } }));
+    window.dispatchEvent(new CustomEvent("inventory:adjust-stock", { detail: { itemId: item.id, receive } }));
   }
   return (
     <Dialog open onOpenChange={onOpenChange}>
@@ -425,7 +442,19 @@ function InventoryItemDetailsDialog({
           />
         ) : (
           <>
-            <InventoryItemViewFields item={item} />
+            <InventoryItemViewFields
+              item={item}
+              onPurchaseHistory={
+                canManage
+                  ? () => {
+                      onOpenChange(false);
+                      window.dispatchEvent(
+                        new CustomEvent("inventory:purchase-history", { detail: { itemId: item.id } }),
+                      );
+                    }
+                  : undefined
+              }
+            />
             <div className={inventoryDialogFooterClassName}>
               {canManage ? (
                 <InventoryRecordMenu item={item} onArchived={() => onOpenChange(false)} />
@@ -443,7 +472,10 @@ function InventoryItemDetailsDialog({
                 </Button>
                 {canManage ? (
                   <>
-                    <Button type="button" variant="outline" onClick={adjustStock}>
+                    <Button type="button" variant="outline" onClick={() => adjustStock(true)}>
+                      Receive stock
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => adjustStock()}>
                       Adjust stock
                     </Button>
                     <Button type="button" onClick={() => onEdit()}>
@@ -518,14 +550,17 @@ function MobileInventoryCard({
         <div className="min-w-0">
           <div className="text-muted-foreground text-xs">Stock</div>
           <div className={cn("font-semibold tabular-nums", getStockClassName(status))}>{item.stock}</div>
+          <div className="mt-2">
+            <StockLevel item={item} stockRules={stockRules} />
+          </div>
         </div>
         <div className="min-w-0 text-right">
-          <div className="text-muted-foreground text-xs">Unit cost</div>
-          <div className="font-medium tabular-nums">{formatCurrency(item.cost)}</div>
+          <div className="text-muted-foreground text-xs">Sold</div>
+          <div className="tabular-nums">{item.sales?.totalSold ?? 0}</div>
         </div>
         <div className="min-w-0">
-          <div className="text-muted-foreground text-xs">Sold</div>
-          <div className="font-medium tabular-nums">{item.sales?.totalSold ?? 0}</div>
+          <div className="text-muted-foreground text-xs">Unit cost</div>
+          <div className="font-medium tabular-nums">{formatCurrency(item.cost)}</div>
         </div>
         <div className="min-w-0 text-right">
           <div className="text-muted-foreground text-xs">Value</div>
@@ -534,15 +569,9 @@ function MobileInventoryCard({
             {formatCurrency(item.unitPrice)} / {item.unit}
           </div>
         </div>
-        <div className="min-w-0">
+        <div className="col-span-2 min-w-0">
           <div className="text-muted-foreground text-xs">Location</div>
           <div className="truncate font-medium">{item.location}</div>
-        </div>
-        <div className="min-w-0">
-          <div className="text-muted-foreground text-xs">Level</div>
-          <div className="mt-1">
-            <StockLevel item={item} stockRules={stockRules} />
-          </div>
         </div>
       </div>
     </div>
@@ -944,18 +973,17 @@ export function InventoryTable({
         </div>
 
         <div className="hidden w-full min-w-0 max-w-full overflow-hidden md:block [&_th]:top-0">
-          <Table className="min-w-[58rem] table-fixed">
+          <Table className="min-w-[54rem] table-fixed">
             <colgroup>
               <col className="w-[4%]" />
-              <col className="w-[20%]" />
+              <col className="w-[26%]" />
+              <col className="w-[12%]" />
               <col className="w-[8%]" />
-              <col className="w-[9%]" />
               <col className="w-[12%]" />
+              <col className="w-[14%]" />
+              <col className="w-[8%]" />
               <col className="w-[12%]" />
-              <col className="w-[13%]" />
-              <col className="w-[7%]" />
-              <col className="w-[12%]" />
-              <col className="w-[6%]" />
+              <col className="w-[4%]" />
             </colgroup>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
@@ -973,9 +1001,8 @@ export function InventoryTable({
                     onSort={() => updateSort(sortValue === "product-asc" ? "product-desc" : "product-asc")}
                   />
                 </TableHead>
-                <TableHead className="sticky top-12 z-20 w-[4.5rem] border-b bg-card text-right">
+                <TableHead className="sticky top-12 z-20 w-[7rem] border-b bg-card">
                   <SortableTableHeader
-                    align="right"
                     direction={inventorySortDirection(sortValue, "stock-asc", "stock-desc")}
                     label="Stock"
                     onSort={() => updateSort(sortValue === "stock-asc" ? "stock-desc" : "stock-asc")}
@@ -989,7 +1016,6 @@ export function InventoryTable({
                     onSort={() => updateSort(sortValue === "sold-asc" ? "sold-desc" : "sold-asc")}
                   />
                 </TableHead>
-                <TableHead className="sticky top-12 z-20 w-[8.25rem] border-b bg-card">Level</TableHead>
                 <TableHead className="sticky top-12 z-20 w-[7.5rem] border-b bg-card">
                   <SortableTableHeader
                     direction={inventorySortDirection(sortValue, "status-asc", "status-desc")}
@@ -1069,18 +1095,18 @@ export function InventoryTable({
                           </div>
                         ) : null}
                       </TableCell>
-                      <TableCell className={cn("text-right font-semibold tabular-nums", getStockClassName(status))}>
-                        <span className="block truncate" title={`${item.stock} available`}>
-                          {item.stock}
-                        </span>
+                      <TableCell>
+                        <div className="grid justify-items-start gap-2 py-1" title={`${item.stock} available`}>
+                          <span className={cn("font-semibold tabular-nums", getStockClassName(status))}>
+                            {item.stock}
+                          </span>
+                          <StockLevel item={item} stockRules={stockRules} />
+                        </div>
                       </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">
+                      <TableCell className="text-right tabular-nums">
                         <span className="block truncate" title={`${item.sales?.totalSold ?? 0} units sold`}>
                           {item.sales?.totalSold ?? 0}
                         </span>
-                      </TableCell>
-                      <TableCell>
-                        <StockLevel item={item} stockRules={stockRules} />
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className={getStatusClassName(status)}>
@@ -1122,7 +1148,7 @@ export function InventoryTable({
                 })
               ) : (
                 <TableRow>
-                  <TableCell colSpan={10} className="h-24 text-center">
+                  <TableCell colSpan={9} className="h-24 text-center">
                     No results.
                   </TableCell>
                 </TableRow>

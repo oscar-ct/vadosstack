@@ -7,6 +7,7 @@ import { z } from "zod";
 import { can, getPermittedDashboardAuthorization } from "@/lib/authorization";
 import { recordAuthorizationAuditEvent } from "@/lib/authorization/audit";
 import { checkComponents } from "@/lib/commerce/allocations";
+import { averageInventoryCost } from "@/lib/commerce/inventory-cost";
 import { getOrderBalance, refreshOrderPaymentStatus, requireVersion } from "@/lib/commerce/ledger";
 import { calculateOrderTotals, cents } from "@/lib/commerce/money";
 import { cancellableQuantity } from "@/lib/commerce/order-cancellation";
@@ -164,7 +165,12 @@ async function prepareOrderItems(
         unitPrice: item.unitPrice,
         catalogUnitPrice: old ? (old.catalogUnitPrice ?? null) : (inventoryItem?.unitPrice ?? null),
         priceOverrideReason: item.priceOverride ? (overrideReason ?? null) : (old?.priceOverrideReason ?? null),
-        unitCost: old ? old.unitCost : (inventoryItem?.cost ?? null),
+        unitCost:
+          old && inventoryItem && item.quantity > old.quantity && old.unitCost !== null
+            ? averageInventoryCost(old.quantity, old.unitCost, item.quantity - old.quantity, inventoryItem.cost)
+            : old
+              ? old.unitCost
+              : (inventoryItem?.cost ?? null),
         taxable: old?.taxable ?? inventoryItem?.taxable ?? item.taxable ?? true,
         taxRate:
           old && !input.overrideTaxRate
@@ -496,6 +502,7 @@ export async function updateOrderWithInventoryAdjustments(orderId: string, rawIn
           ownerId: workspaceId,
           inventoryItemId: old.inventoryItemId,
           quantityChange: old.quantity,
+          incomingUnitCost: old.unitCost ?? undefined,
           reason: "Order line removed",
           orderId,
           orderItemId: old.id,
@@ -518,6 +525,7 @@ export async function updateOrderWithInventoryAdjustments(orderId: string, rawIn
           ownerId: workspaceId,
           inventoryItemId: line.inventoryItemId,
           quantityChange: (old?.quantity ?? 0) - line.quantity,
+          incomingUnitCost: old?.unitCost ?? undefined,
           reason: "Order updated",
           orderId,
           orderItemId: saved.id,

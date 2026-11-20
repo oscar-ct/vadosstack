@@ -32,6 +32,17 @@ export function InventoryActionsMenu({
   stockRules: InventoryStockRules;
 }) {
   const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [historyItemId, setHistoryItemId] = React.useState<string>();
+  React.useEffect(() => {
+    function showPurchases(event: Event) {
+      const id = (event as CustomEvent<{ itemId: string }>).detail?.itemId;
+      if (!id) return;
+      setHistoryItemId(id);
+      setHistoryOpen(true);
+    }
+    window.addEventListener("inventory:purchase-history", showPurchases);
+    return () => window.removeEventListener("inventory:purchase-history", showPurchases);
+  }, []);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [settingsTab, setSettingsTab] = React.useState<"categories" | "locations" | "stock-rules">("categories");
   function openSettings(tab: typeof settingsTab) {
@@ -54,7 +65,12 @@ export function InventoryActionsMenu({
                 <ArrowRightLeft />
                 Adjust stock
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setHistoryItemId(undefined);
+                  setHistoryOpen(true);
+                }}
+              >
                 <History />
                 Stock history
               </DropdownMenuItem>
@@ -75,7 +91,7 @@ export function InventoryActionsMenu({
           </DropdownMenu>
         )}
       />
-      <StockHistory open={historyOpen} onOpenChange={setHistoryOpen} />
+      <StockHistory open={historyOpen} onOpenChange={setHistoryOpen} inventoryItemId={historyItemId} />
       <InventorySettingsMenu
         categories={categories}
         locations={locations}

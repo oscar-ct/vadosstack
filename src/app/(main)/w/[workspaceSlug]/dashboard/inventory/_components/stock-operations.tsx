@@ -13,12 +13,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useBusinessTimeZone } from "@/components/business-time";
 import { InventoryPicker } from "@/components/inventory-picker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useWorkspaceRouter } from "@/components/workspace-path-provider";
+import { businessDateKey } from "@/lib/business-time";
 import { previewStockAdjustment, type StockAdjustmentKind } from "@/lib/commerce/stock-adjustment";
 import { amountSchema } from "@/lib/commerce/validation";
 import { cn } from "@/lib/utils";
@@ -29,7 +31,7 @@ import type { InventoryItem } from "./inventory-table";
 
 const actions = {
   Receive: {
-    title: "Add stock",
+    title: "Receive stock",
     description: "Record a delivery",
     quantityLabel: "Units received",
     help: "Add this quantity to the available stock.",
@@ -103,6 +105,10 @@ export function StockOperations({
 }) {
   const router = useWorkspaceRouter();
   const id = React.useId();
+  const timeZone = useBusinessTimeZone();
+  const [supplierName, setSupplierName] = React.useState("");
+  const [purchasedOn, setPurchasedOn] = React.useState("");
+  const [reference, setReference] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const [step, setStep] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
@@ -139,10 +145,10 @@ export function StockOperations({
   const detailsValid = Boolean(
     item?.updatedAt &&
       preview?.valid &&
-      notes.trim() &&
+      (notes.trim() || (kind === "Receive" && receiptType === "Purchase")) &&
       (kind !== "Receive" ||
         receiptType === "Other" ||
-        (acquisitionCost.trim() !== "" && amountSchema.safeParse(Number(acquisitionCost)).success)) &&
+        (acquisitionCost.trim() !== "" && amountSchema.safeParse(Number(acquisitionCost)).success && purchasedOn)) &&
       (kind !== "Transfer" ||
         (destination && !destination.ambiguous && !transferLookup.loading && !transferLookup.error)),
   );
@@ -153,8 +159,17 @@ export function StockOperations({
   function begin(selectedId = "") {
     if (saving.current) return;
     lookupVersion.current++;
+    setSupplierName(items.find((entry) => entry.id === selectedId)?.vendor ?? "");
+    setPurchasedOn(businessDateKey(new Date(), timeZone));
+    setReference("");
     setReceiptType("Purchase");
-    setAcquisitionCost(String(items.find((entry) => entry.id === selectedId)?.cost ?? ""));
+    setAcquisitionCost(
+      Number(
+        items.find((entry) => entry.id === selectedId)?.lastPurchaseCost ??
+          items.find((entry) => entry.id === selectedId)?.cost ??
+          0,
+      ).toFixed(2),
+    );
     setPickedItem(undefined);
     setItemId(selectedId);
     setKind("Receive");
@@ -170,11 +185,20 @@ export function StockOperations({
 
   React.useEffect(() => {
     function openAdjustment(event: Event) {
-      const selectedId = (event as CustomEvent<{ itemId: string }>).detail?.itemId;
+      const selectedId = (event as CustomEvent<{ itemId: string; receive?: boolean }>).detail?.itemId;
       if (!items.some((entry) => entry.id === selectedId) || saving.current) return;
       lookupVersion.current++;
+      setSupplierName(items.find((entry) => entry.id === selectedId)?.vendor ?? "");
+      setPurchasedOn(businessDateKey(new Date(), timeZone));
+      setReference("");
       setReceiptType("Purchase");
-      setAcquisitionCost(String(items.find((entry) => entry.id === selectedId)?.cost ?? ""));
+      setAcquisitionCost(
+        Number(
+          items.find((entry) => entry.id === selectedId)?.lastPurchaseCost ??
+            items.find((entry) => entry.id === selectedId)?.cost ??
+            0,
+        ).toFixed(2),
+      );
       setPickedItem(undefined);
       setItemId(selectedId);
       setKind("Receive");
@@ -184,12 +208,12 @@ export function StockOperations({
       setError("");
       setReview(null);
       setTransferLookup({ itemId: "", items: [], loading: false, error: "" });
-      setStep(0);
+      setStep((event as CustomEvent<{ receive?: boolean }>).detail?.receive ? 1 : 0);
       setOpen(true);
     }
     window.addEventListener("inventory:adjust-stock", openAdjustment);
     return () => window.removeEventListener("inventory:adjust-stock", openAdjustment);
-  }, [items]);
+  }, [items, timeZone]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Step changes intentionally refocus the heading for keyboard and screen reader navigation.
   React.useEffect(() => {
@@ -231,7 +255,8 @@ export function StockOperations({
     setPickedItem(selected);
     lookupVersion.current++;
     setItemId(next);
-    setAcquisitionCost(String(selected.cost));
+    setAcquisitionCost(Number(selected.cost).toFixed(2));
+    setSupplierName(items.find((entry) => entry.id === next)?.vendor ?? "");
     setQuantity("");
     setDestinationId("");
     setNotes("");
@@ -250,9 +275,19 @@ export function StockOperations({
         quantity: Number(quantity),
         ...(kind === "Transfer" ? { destinationLocationId: destinationId } : {}),
         ...(kind === "Receive"
-          ? { receiptType, ...(receiptType === "Purchase" ? { acquisitionUnitCost: Number(acquisitionCost) } : {}) }
+          ? {
+              receiptType,
+              ...(receiptType === "Purchase"
+                ? {
+                    acquisitionUnitCost: Number(acquisitionCost),
+                    supplierName: supplierName.trim(),
+                    purchasedOn,
+                    reference: reference.trim(),
+                  }
+                : {}),
+            }
           : {}),
-        notes: notes.trim(),
+        notes: notes.trim() || "Purchase received",
       },
       product: item.product,
       location: item.location,
@@ -310,7 +345,7 @@ export function StockOperations({
     ? review.payload.kind === "Count"
       ? `Set available stock to ${review.payload.quantity.toLocaleString()}`
       : review.payload.kind === "Receive"
-        ? `Add ${review.payload.quantity.toLocaleString()} ${unitWord}`
+        ? `Receive ${review.payload.quantity.toLocaleString()} ${unitWord}`
         : review.payload.kind === "Transfer"
           ? `Move ${review.payload.quantity.toLocaleString()} ${unitWord}`
           : `Remove ${review.payload.quantity.toLocaleString()} ${review.payload.kind.toLowerCase()} ${unitWord}`
@@ -334,12 +369,14 @@ export function StockOperations({
           className="flex h-dvh max-h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-auto sm:max-h-[90svh] sm:w-[calc(100vw-3rem)] sm:max-w-2xl sm:rounded-xl"
         >
           <DialogHeader className="shrink-0 gap-3 border-b px-5 py-4 pr-12 sm:px-6">
-            <DialogTitle>Adjust stock</DialogTitle>
+            <DialogTitle>{kind === "Receive" && step > 0 ? "Receive stock" : "Adjust stock"}</DialogTitle>
             <DialogDescription>
               {step === 0
                 ? "Choose the product, location, and what changed."
                 : step === 1
-                  ? "Enter the quantity and a reference for this adjustment."
+                  ? kind === "Receive"
+                    ? "Record the quantity, purchase cost, and supplier for this receipt."
+                    : "Enter the quantity and a reference for this adjustment."
                   : "Check the balances before recording this change."}
             </DialogDescription>
             <ol aria-label="Adjustment steps" className="flex items-center gap-3 text-xs">
@@ -388,7 +425,13 @@ export function StockOperations({
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
               <fieldset disabled={busy} className="grid min-w-0 gap-5 disabled:opacity-70">
                 <h3 ref={heading} tabIndex={-1} className="font-semibold text-base outline-none">
-                  {step === 0 ? "What changed?" : step === 1 ? config.title : "Review adjustment"}
+                  {step === 0
+                    ? "What changed?"
+                    : step === 1
+                      ? config.title
+                      : kind === "Receive"
+                        ? "Review receipt"
+                        : "Review adjustment"}
                 </h3>
                 {step === 0 ? (
                   <>
@@ -445,43 +488,6 @@ export function StockOperations({
                 ) : null}
                 {step === 1 ? (
                   <>
-                    {kind === "Receive" ? (
-                      <div className="grid gap-3 rounded-lg border p-3">
-                        <Label htmlFor={`${id}-receipt-type`}>Receipt type</Label>
-                        <select
-                          id={`${id}-receipt-type`}
-                          className={selectClass}
-                          value={receiptType}
-                          onChange={(e) => setReceiptType(e.target.value as "Purchase" | "Other")}
-                        >
-                          <option value="Purchase">Purchased stock</option>
-                          <option value="Other">Other receipt — no new spending</option>
-                        </select>
-                        {receiptType === "Purchase" ? (
-                          <>
-                            <Label htmlFor={`${id}-acquisition-cost`}>Acquisition cost per unit ($)</Label>
-                            <Input
-                              id={`${id}-acquisition-cost`}
-                              type="number"
-                              min="0"
-                              max="1000000"
-                              step="0.01"
-                              value={acquisitionCost}
-                              onChange={(e) => setAcquisitionCost(e.target.value)}
-                              required
-                            />
-                            <p className="text-muted-foreground text-xs">
-                              Actual purchase cost, including purchase tax and allocated acquisition costs. Does not
-                              change the item's current Cost field.
-                            </p>
-                          </>
-                        ) : (
-                          <p className="text-muted-foreground text-xs">
-                            Adds stock without increasing lifetime investment. Explain the receipt below.
-                          </p>
-                        )}
-                      </div>
-                    ) : null}
                     <div className="grid gap-2">
                       <Label htmlFor={`${id}-quantity`}>{config.quantityLabel}</Label>
                       <Input
@@ -511,6 +517,74 @@ export function StockOperations({
                         </p>
                       ) : null}
                     </div>
+                    {kind === "Receive" ? (
+                      <div className="grid gap-3 rounded-lg border p-3">
+                        <Label htmlFor={`${id}-receipt-type`}>Receipt type</Label>
+                        <select
+                          id={`${id}-receipt-type`}
+                          className={selectClass}
+                          value={receiptType}
+                          onChange={(e) => setReceiptType(e.target.value as "Purchase" | "Other")}
+                        >
+                          <option value="Purchase">Purchased stock</option>
+                          <option value="Other">Other receipt — no new spending</option>
+                        </select>
+                        {receiptType === "Purchase" ? (
+                          <>
+                            <Label htmlFor={`${id}-acquisition-cost`}>Acquisition cost per unit ($)</Label>
+                            <Input
+                              id={`${id}-acquisition-cost`}
+                              type="number"
+                              min="0"
+                              max="1000000"
+                              step="0.01"
+                              value={acquisitionCost}
+                              onChange={(e) => setAcquisitionCost(e.target.value)}
+                              required
+                            />
+                            <p className="text-muted-foreground text-xs">
+                              Include purchase tax and allocated delivery costs. Updates average unit cost
+                              automatically.
+                            </p>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div className="grid gap-2">
+                                <Label htmlFor={`${id}-supplier`}>Supplier</Label>
+                                <Input
+                                  id={`${id}-supplier`}
+                                  value={supplierName}
+                                  maxLength={200}
+                                  onChange={(e) => setSupplierName(e.target.value)}
+                                />
+                              </div>
+                              <div className="grid gap-2">
+                                <Label htmlFor={`${id}-purchase-date`}>Purchase date</Label>
+                                <Input
+                                  id={`${id}-purchase-date`}
+                                  type="date"
+                                  value={purchasedOn}
+                                  onChange={(e) => setPurchasedOn(e.target.value)}
+                                  required
+                                />
+                              </div>
+                            </div>
+                            <div className="grid gap-2">
+                              <Label htmlFor={`${id}-reference`}>Receipt / reference</Label>
+                              <Input
+                                id={`${id}-reference`}
+                                value={reference}
+                                maxLength={200}
+                                onChange={(e) => setReference(e.target.value)}
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-muted-foreground text-xs">
+                            Adds stock at zero acquisition cost without increasing lifetime investment. Explain the
+                            receipt below.
+                          </p>
+                        )}
+                      </div>
+                    ) : null}
                     {kind === "Transfer" ? (
                       <div className="grid gap-2">
                         <Label htmlFor={`${id}-destination`}>Move to</Label>
@@ -565,7 +639,9 @@ export function StockOperations({
                     ) : null}
                     <div className="grid gap-2">
                       <Label htmlFor={`${id}-notes`}>
-                        Reference or reason <span className="font-normal text-muted-foreground">(required)</span>
+                        {kind === "Receive" && receiptType === "Purchase"
+                          ? "Notes (optional)"
+                          : "Reference or reason (required)"}
                       </Label>
                       <Input
                         id={`${id}-notes`}
@@ -578,7 +654,7 @@ export function StockOperations({
                         }}
                         placeholder={config.note}
                         maxLength={1000}
-                        required
+                        required={!(kind === "Receive" && receiptType === "Purchase")}
                       />
                     </div>
                   </>
@@ -587,9 +663,21 @@ export function StockOperations({
                   <>
                     {review.payload.receiptType === "Purchase" ? (
                       <p className="rounded-lg border p-3 text-sm">
-                        Investment added: $
+                        Purchase total: $
                         {(review.payload.quantity * (review.payload.acquisitionUnitCost ?? 0)).toFixed(2)} ·{" "}
                         {review.payload.quantity} × ${(review.payload.acquisitionUnitCost ?? 0).toFixed(2)}
+                        <span className="mt-2 block text-xs">
+                          Average unit cost: ${item?.cost.toFixed(2)} → $
+                          {(
+                            (review.before * (item?.cost ?? 0) +
+                              review.payload.quantity * (review.payload.acquisitionUnitCost ?? 0)) /
+                            review.after
+                          ).toFixed(2)}
+                        </span>
+                        <span className="mt-1 block text-muted-foreground text-xs">
+                          {review.payload.supplierName || "Supplier not recorded"} · {review.payload.purchasedOn}{" "}
+                          {review.payload.reference ? `· ${review.payload.reference}` : ""}
+                        </span>
                       </p>
                     ) : null}
                     <p className="text-muted-foreground text-sm">
@@ -695,7 +783,15 @@ export function StockOperations({
                   (step === 0 ? !item?.updatedAt : step === 1 ? !detailsValid : !review || (staleReview && !error))
                 }
               >
-                {busy ? "Saving…" : step === 0 ? "Continue" : step === 1 ? "Review adjustment" : confirmation}
+                {busy
+                  ? "Saving…"
+                  : step === 0
+                    ? "Continue"
+                    : step === 1
+                      ? kind === "Receive"
+                        ? "Review receipt"
+                        : "Review adjustment"
+                      : confirmation}
               </Button>
             </div>
           </form>
