@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  LoaderCircle,
   MapPin,
   PackageSearch,
   Pencil,
@@ -588,13 +589,18 @@ export function InventoryTable({
 }) {
   const router = useWorkspaceRouter();
   const searchParams = useSearchParams();
-  const [searchQuery, setSearchQuery, resetSearch] = useCommerceSearch("/dashboard/inventory", query);
+  const [searchQuery, setSearchQuery, resetSearch, isSearching] = useCommerceSearch("/dashboard/inventory", query);
   const statusFilter = pagination.status;
   const categoryFilter = pagination.category;
   const locationFilter = pagination.location;
   const pageSize = pagination.pageSize;
   const sortValue = pagination.sort as SortValue;
-  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
+  const selectionScope = JSON.stringify([query, visibility, pagination]);
+  const [selection, setSelection] = React.useState<{ scope: string; ids: Set<string> }>(() => ({
+    scope: selectionScope,
+    ids: new Set(),
+  }));
+  const selectedIds = selection.scope === selectionScope ? selection.ids : new Set<string>();
   const [activeItem, setActiveItem] = React.useState<InventoryItem | null>(null);
   const [dialogMode, setDialogMode] = React.useState<InventoryDialogMode>("view");
   const [focusField, setFocusField] = React.useState<InventoryFieldKey | undefined>();
@@ -647,32 +653,36 @@ export function InventoryTable({
   );
 
   function toggleItem(itemId: string, checked: boolean) {
-    setSelectedIds((currentIds) => {
-      const nextIds = new Set(currentIds);
+    setSelection((current) => {
+      const nextIds = new Set(current.scope === selectionScope ? current.ids : []);
 
       if (checked) nextIds.add(itemId);
       else nextIds.delete(itemId);
 
-      return nextIds;
+      return { scope: selectionScope, ids: nextIds };
     });
   }
 
   function toggleVisibleItems(checked: boolean) {
-    setSelectedIds((currentIds) => {
-      const nextIds = new Set(currentIds);
+    setSelection((current) => {
+      const nextIds = new Set(current.scope === selectionScope ? current.ids : []);
 
       for (const item of paginatedItems) {
         if (checked) nextIds.add(item.id);
         else nextIds.delete(item.id);
       }
 
-      return nextIds;
+      return { scope: selectionScope, ids: nextIds };
     });
   }
 
   function updateParams(changes: Record<string, string | null>) {
     const params = new URLSearchParams(searchParams.toString());
     params.delete("page");
+    const draftQuery = searchQuery.trim().slice(0, 200);
+    resetSearch(changes.q === null ? "" : searchQuery);
+    if (draftQuery) params.set("q", draftQuery);
+    else params.delete("q");
     for (const [key, value] of Object.entries(changes)) {
       if (value === null || value === "all") params.delete(key);
       else params.set(key, value);
@@ -747,7 +757,20 @@ export function InventoryTable({
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full lg:w-80">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              {isSearching ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
+                />
+              ) : (
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+              )}
+              <span role="status" className="sr-only">
+                {isSearching ? "Searching inventory…" : ""}
+              </span>
               <Input
                 className="h-7 rounded-[min(var(--radius-md),12px)] pl-8"
                 placeholder="Search inventory..."
@@ -1158,7 +1181,8 @@ export function InventoryTable({
         <div className="flex flex-col gap-3 px-1 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex-1 text-muted-foreground text-xs sm:text-sm">
             Showing {pagination.total ? safePageIndex * pageSize + 1 : 0}–
-            {Math.min(pagination.page * pageSize, pagination.total)} of {pagination.total} records
+            {Math.min(pagination.page * pageSize, pagination.total)} of {pagination.total}{" "}
+            {pagination.total === 1 ? "record" : "records"}
             {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ""}
           </div>
           <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:gap-8 lg:w-fit">

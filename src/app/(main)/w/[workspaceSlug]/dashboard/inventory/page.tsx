@@ -103,7 +103,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Inv
       <CardContent>
         <InventoryOnHandSummary data={onHand} losses={losses} />
         <InventoryTable
-          key={`${visibility}:${q}:${pagination.status}:${pagination.category}:${pagination.location}:${pagination.sort}:${pagination.pageSize}:${pagination.page}`}
           pagination={pagination}
           canExport={canExport}
           canManage={canManage}
