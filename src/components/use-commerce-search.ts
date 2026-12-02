@@ -39,5 +39,11 @@ export function useCommerceSearch(path: string, query: string) {
     }, 350);
   }
 
-  return [value, update] as const;
+  function reset(next = "") {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    setValue(next);
+  }
+
+  return [value, update, reset] as const;
 }

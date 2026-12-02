@@ -26,12 +26,13 @@ export const defaultInventoryStockRules: InventoryStockRules = {
 
 export async function getInventoryItems(
   ownerId: string,
-  options: { q?: string; page?: number; visibility?: InventoryVisibility } = {},
+  options: { q?: string; page?: number; visibility?: InventoryVisibility; ids?: string[]; exportAll?: boolean } = {},
 ): Promise<InventoryItem[]> {
   const items = await prisma.inventoryItem.findMany({
-    where: inventoryListWhere(ownerId, options.q, options.visibility),
-    take: 50,
-    skip: ((options.page ?? 1) - 1) * 50,
+    where: options.ids
+      ? { ownerId, id: { in: options.ids } }
+      : inventoryListWhere(ownerId, options.q, options.visibility),
+    ...(options.ids || options.exportAll ? {} : { take: 50, skip: ((options.page ?? 1) - 1) * 50 }),
     include: {
       category: true,
       location: true,
@@ -41,6 +42,8 @@ export async function getInventoryItems(
     orderBy: [{ product: "asc" }, { id: "asc" }],
   });
 
+  const orderedIds = options.ids;
+  if (orderedIds) items.sort((a, b) => orderedIds.indexOf(a.id) - orderedIds.indexOf(b.id));
   const balances = items.length
     ? await prisma.inventoryItem.findMany({
         where: { ownerId, productId: { in: [...new Set(items.map((item) => item.productId))] } },

@@ -23,6 +23,9 @@ export type CsvColumn<T> = {
 };
 
 type CsvExportMenuProps<T> = {
+  pageOnly?: boolean;
+  getAllRows?: () => Promise<T[]>;
+  allRowsSummary?: string;
   allRows: T[];
   columns: CsvColumn<T>[];
   currentRows: T[];
@@ -89,6 +92,9 @@ export function CsvExportSlot({ children, id }: CsvExportSlotProps) {
 }
 
 export function CsvExportMenu<T>({
+  pageOnly = false,
+  getAllRows,
+  allRowsSummary,
   allRows,
   columns,
   currentRows,
@@ -98,6 +104,9 @@ export function CsvExportMenu<T>({
   triggerClassName,
 }: CsvExportMenuProps<T>) {
   const [open, setOpen] = React.useState(false);
+  const [preparing, setPreparing] = React.useState(false);
+  const [exportError, setExportError] = React.useState("");
+  const inFlight = React.useRef(false);
   const exportOptions = [
     {
       disabled: selectedRows.length === 0,
@@ -109,38 +118,61 @@ export function CsvExportMenu<T>({
     {
       disabled: currentRows.length === 0,
       filenameSuffix: "filtered-rows",
-      label: "Filtered rows",
+      label: pageOnly ? "Current page" : "Filtered rows",
       rows: currentRows,
       summary: "Matching records on the current page.",
     },
     {
-      disabled: allRows.length === 0,
+      disabled: !getAllRows && allRows.length === 0,
       filenameSuffix: "all-records",
       label: "All records",
       rows: allRows,
-      summary: "Every record available on this page.",
+      summary: allRowsSummary ?? "Every record available on this page.",
     },
-  ];
+  ].filter((option) => !pageOnly || Boolean(getAllRows) || option.filenameSuffix !== "all-records");
 
-  function confirmDownload(rows: T[], filenameSuffix: string) {
-    downloadCsv(rows, columns, `${filenamePrefix}-${filenameSuffix}`);
-    setOpen(false);
+  async function confirmDownload(rows: T[], filenameSuffix: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setExportError("");
+    try {
+      let exportRows = rows;
+      if (filenameSuffix === "all-records" && getAllRows) {
+        setPreparing(true);
+        exportRows = await getAllRows();
+      }
+      downloadCsv(exportRows, columns, `${filenamePrefix}-${filenameSuffix}`);
+      setOpen(false);
+    } catch {
+      setExportError("The export could not be prepared. Please try again.");
+    } finally {
+      inFlight.current = false;
+      setPreparing(false);
+    }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!inFlight.current) {
+          setOpen(next);
+          setExportError("");
+        }
+      }}
+    >
       <Button
         type="button"
         variant="outline"
         size="sm"
         className={cn("w-full justify-center sm:w-auto", triggerClassName)}
-        disabled={disabled === true || allRows.length === 0}
+        disabled={disabled === true || (!getAllRows && allRows.length === 0)}
         onClick={() => setOpen(true)}
       >
         <Download />
         Export
       </Button>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" aria-busy={preparing}>
         <DialogHeader>
           <DialogTitle>Confirm export</DialogTitle>
           <DialogDescription>
@@ -150,20 +182,21 @@ export function CsvExportMenu<T>({
 
         <div className="grid gap-2">
           {exportOptions.map((option) => {
-            const size = formatFileSize(getCsvSize(option.rows, columns));
+            const lazy = option.filenameSuffix === "all-records" && Boolean(getAllRows);
+            const size = lazy ? "" : formatFileSize(getCsvSize(option.rows, columns));
 
             return (
               <button
                 key={option.filenameSuffix}
                 type="button"
                 className="grid gap-2 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
-                disabled={option.disabled}
+                disabled={preparing || option.disabled}
                 onClick={() => confirmDownload(option.rows, option.filenameSuffix)}
               >
                 <span className="flex items-center justify-between gap-3">
                   <span className="font-medium">{option.label}</span>
                   <span className="text-muted-foreground text-xs tabular-nums">
-                    {option.rows.length} records · {size}
+                    {lazy ? (preparing ? "Preparing CSV…" : "All pages") : `${option.rows.length} records · ${size}`}
                   </span>
                 </span>
                 <span className="text-muted-foreground text-xs">{option.summary}</span>
@@ -172,9 +205,14 @@ export function CsvExportMenu<T>({
           })}
         </div>
 
+        {exportError ? (
+          <p role="alert" className="text-destructive text-sm">
+            {exportError}
+          </p>
+        ) : null}
         <DialogFooter>
           <DialogClose asChild>
-            <Button type="button" variant="outline">
+            <Button type="button" variant="outline" disabled={preparing}>
               Cancel
             </Button>
           </DialogClose>

@@ -55,6 +55,7 @@ import type { InventoryStockOverview } from "@/lib/commerce/inventory-summary";
 import { cn, formatCurrency } from "@/lib/utils";
 
 import type { InventoryStockRules } from "../_lib/inventory-data";
+import { getAllInventoryExportRowsAction } from "../export-actions";
 import { InventoryItemForm, InventoryRecordMenu } from "./inventory-actions";
 import {
   InventoryRecordHeader,
@@ -163,8 +164,8 @@ const sortOptions: Array<{ label: string; value: SortValue }> = [
   { value: "cost-desc", label: "Highest cost" },
   { value: "stock-asc", label: "Lowest stock" },
   { value: "stock-desc", label: "Highest stock" },
-  { value: "sold-desc", label: "Most sold · 30d" },
-  { value: "sold-asc", label: "Least sold · 30d" },
+  { value: "sold-desc", label: "Most sold" },
+  { value: "sold-asc", label: "Least sold" },
   { value: "product-asc", label: "Product A-Z" },
   { value: "product-desc", label: "Product Z-A" },
   { value: "sku-asc", label: "SKU A-Z" },
@@ -239,31 +240,6 @@ function getStockClassName(status: InventoryStatus) {
   if (status === "Out of Stock" || status === "Critical") return "text-red-600";
   if (status === "Low Stock") return "text-amber-600";
   return "text-foreground";
-}
-
-function sortInventoryItems(items: InventoryItem[], sortValue: SortValue, stockRules: InventoryStockRules) {
-  return [...items].sort((left, right) => {
-    if (sortValue === "cost-asc") return left.cost - right.cost;
-    if (sortValue === "cost-desc") return right.cost - left.cost;
-    if (sortValue === "stock-asc") return left.stock - right.stock;
-    if (sortValue === "stock-desc") return right.stock - left.stock;
-    if (sortValue === "sold-asc") return (left.sales?.totalSold ?? 0) - (right.sales?.totalSold ?? 0);
-    if (sortValue === "sold-desc") return (right.sales?.totalSold ?? 0) - (left.sales?.totalSold ?? 0);
-    if (sortValue === "product-asc") return left.product.localeCompare(right.product);
-    if (sortValue === "product-desc") return right.product.localeCompare(left.product);
-    if (sortValue === "sku-asc") return left.sku.localeCompare(right.sku, undefined, { numeric: true });
-    if (sortValue === "sku-desc") return right.sku.localeCompare(left.sku, undefined, { numeric: true });
-    if (sortValue === "status-asc") {
-      return getInventoryStatus(left, stockRules).localeCompare(getInventoryStatus(right, stockRules));
-    }
-    if (sortValue === "status-desc") {
-      return getInventoryStatus(right, stockRules).localeCompare(getInventoryStatus(left, stockRules));
-    }
-    if (sortValue === "location-asc") return left.location.localeCompare(right.location);
-    if (sortValue === "location-desc") return right.location.localeCompare(left.location);
-    if (sortValue === "value-asc") return getInventoryValue(left) - getInventoryValue(right);
-    return getInventoryValue(right) - getInventoryValue(left);
-  });
 }
 
 function StockLevel({ item, stockRules }: { item: InventoryItem; stockRules: InventoryStockRules }) {
@@ -586,6 +562,7 @@ export function InventoryTable({
   items,
   locations = [],
   query,
+  pagination,
   stockRules = fallbackStockRules,
   visibility,
 }: {
@@ -596,25 +573,37 @@ export function InventoryTable({
   items: InventoryItem[];
   locations?: string[];
   query: string;
+  pagination: {
+    total: number;
+    page: number;
+    pageSize: number;
+    pages: number;
+    sort: string;
+    status: string;
+    category: string;
+    location: string;
+  };
   stockRules?: InventoryStockRules;
   visibility: InventoryVisibility;
 }) {
   const router = useWorkspaceRouter();
   const searchParams = useSearchParams();
-  const [searchQuery, setSearchQuery] = useCommerceSearch("/dashboard/inventory", query);
-  const [statusFilter, setStatusFilter] = React.useState("all");
-  const [categoryFilter, setCategoryFilter] = React.useState("all");
-  const [locationFilter, setLocationFilter] = React.useState("all");
-  const [pageIndex, setPageIndex] = React.useState(0);
-  const [pageSize, setPageSize] = React.useState(20);
-  const [sortValue, setSortValue] = React.useState<SortValue>("value-desc");
+  const [searchQuery, setSearchQuery, resetSearch] = useCommerceSearch("/dashboard/inventory", query);
+  const statusFilter = pagination.status;
+  const categoryFilter = pagination.category;
+  const locationFilter = pagination.location;
+  const pageSize = pagination.pageSize;
+  const sortValue = pagination.sort as SortValue;
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [activeItem, setActiveItem] = React.useState<InventoryItem | null>(null);
   const [dialogMode, setDialogMode] = React.useState<InventoryDialogMode>("view");
   const [focusField, setFocusField] = React.useState<InventoryFieldKey | undefined>();
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const categoryOptions = React.useMemo(
-    () => ["all", ...Array.from(new Set([...categories, ...items.map((item) => item.category)])).sort()],
+    () => [
+      "all",
+      ...Array.from(new Set(["Uncategorized", ...categories, ...items.map((item) => item.category)])).sort(),
+    ],
     [categories, items],
   );
   const categoryFormOptions = React.useMemo(
@@ -622,24 +611,17 @@ export function InventoryTable({
     [categories],
   );
   const locationOptions = React.useMemo(
-    () => ["all", ...Array.from(new Set([...locations, ...items.map((item) => item.location)])).sort()],
+    () => ["all", ...Array.from(new Set(["Unassigned", ...locations, ...items.map((item) => item.location)])).sort()],
     [items, locations],
   );
   const locationFormOptions = React.useMemo(
     () => Array.from(new Set(locations.filter((location) => location !== "Unassigned"))).sort(),
     [locations],
   );
-  const filteredItems = React.useMemo(() => {
-    const filtered = items
-      .filter((item) => (statusFilter === "all" ? true : getInventoryStatus(item, stockRules) === statusFilter))
-      .filter((item) => (categoryFilter === "all" ? true : item.category === categoryFilter))
-      .filter((item) => (locationFilter === "all" ? true : item.location === locationFilter));
-
-    return sortInventoryItems(filtered, sortValue, stockRules);
-  }, [categoryFilter, items, locationFilter, sortValue, statusFilter, stockRules]);
-  const pageCount = Math.max(1, Math.ceil(filteredItems.length / pageSize));
-  const safePageIndex = Math.min(pageIndex, pageCount - 1);
-  const paginatedItems = filteredItems.slice(safePageIndex * pageSize, safePageIndex * pageSize + pageSize);
+  const filteredItems = items;
+  const pageCount = pagination.pages;
+  const safePageIndex = pagination.page - 1;
+  const paginatedItems = items;
   const selectedItems = items.filter((item) => selectedIds.has(item.id));
   const allVisibleSelected = paginatedItems.length > 0 && paginatedItems.every((item) => selectedIds.has(item.id));
   const someVisibleSelected = paginatedItems.some((item) => selectedIds.has(item.id));
@@ -652,6 +634,9 @@ export function InventoryTable({
   const inventoryExportColumns = React.useMemo(() => getInventoryExportColumns(stockRules), [stockRules]);
   const exportMenu = (
     <CsvExportMenu
+      pageOnly
+      getAllRows={getAllInventoryExportRowsAction}
+      allRowsSummary="Every inventory record in this workspace, including archived items. Ignores table filters and pagination."
       allRows={items}
       columns={inventoryExportColumns}
       currentRows={filteredItems}
@@ -685,47 +670,42 @@ export function InventoryTable({
     });
   }
 
+  function updateParams(changes: Record<string, string | null>) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("page");
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || value === "all") params.delete(key);
+      else params.set(key, value);
+    }
+    const paging = changes.page !== undefined || changes.pageSize !== undefined;
+    router.push(`/dashboard/inventory?${params.toString()}${paging ? "#inventory-records" : ""}`, { scroll: paging });
+  }
+
   function resetFilters() {
-    setSearchQuery("");
-    setStatusFilter("all");
-    setCategoryFilter("all");
-    setLocationFilter("all");
-    setPageIndex(0);
-    setSortValue("value-desc");
+    resetSearch();
+    updateParams({ q: null, status: null, category: null, location: null, sort: null });
   }
-
   function updateCategoryFilter(value: string) {
-    setCategoryFilter(value);
-    setPageIndex(0);
+    updateParams({ category: value });
   }
-
   function updateLocationFilter(value: string) {
-    setLocationFilter(value);
-    setPageIndex(0);
+    updateParams({ location: value });
   }
-
   function updateSearch(value: string) {
     setSearchQuery(value);
-    setPageIndex(0);
   }
-
   function updateVisibility(value: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("visibility", value);
-    params.delete("page");
-    router.push(`/dashboard/inventory?${params.toString()}`);
+    updateParams({ visibility: value });
   }
-
   function updateSort(value: SortValue) {
-    setSortValue(value);
-    setPageIndex(0);
+    updateParams({ sort: value });
   }
-
   function updateStatusFilter(value: string) {
-    setStatusFilter(value);
-    setPageIndex(0);
+    updateParams({ status: value });
   }
-
+  function goToPage(index: number) {
+    updateParams({ page: String(index + 1) });
+  }
   function openItemDialog(item: InventoryItem, mode: InventoryDialogMode, field?: InventoryFieldKey) {
     setActiveItem(item);
     setDialogMode(mode);
@@ -740,10 +720,6 @@ export function InventoryTable({
 
   const canPreviousPage = safePageIndex > 0;
   const canNextPage = safePageIndex < pageCount - 1;
-
-  React.useEffect(() => {
-    if (pageIndex > pageCount - 1) setPageIndex(pageCount - 1);
-  }, [pageCount, pageIndex]);
 
   return (
     <>
@@ -767,7 +743,7 @@ export function InventoryTable({
           stockRules={stockRules}
         />
       ) : null}
-      <div className="grid gap-4">
+      <div id="inventory-records" className="grid scroll-mt-20 gap-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full lg:w-80">
@@ -1180,8 +1156,10 @@ export function InventoryTable({
         </div>
 
         <div className="flex flex-col gap-3 px-1 sm:flex-row sm:items-center sm:justify-between">
-          <div className="hidden flex-1 text-muted-foreground text-sm lg:flex">
-            {selectedIds.size} of {filteredItems.length} row(s) selected.
+          <div className="flex-1 text-muted-foreground text-xs sm:text-sm">
+            Showing {pagination.total ? safePageIndex * pageSize + 1 : 0}–
+            {Math.min(pagination.page * pageSize, pagination.total)} of {pagination.total} records
+            {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ""}
           </div>
           <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:gap-8 lg:w-fit">
             <div className="hidden items-center gap-2 lg:flex">
@@ -1191,8 +1169,7 @@ export function InventoryTable({
               <Select
                 value={`${pageSize}`}
                 onValueChange={(value) => {
-                  setPageSize(Number(value));
-                  setPageIndex(0);
+                  updateParams({ pageSize: value });
                 }}
               >
                 <SelectTrigger size="sm" className="w-20" id="inventory-rows-per-page">
@@ -1217,7 +1194,7 @@ export function InventoryTable({
                 variant="outline"
                 className="hidden size-8 lg:flex"
                 size="icon"
-                onClick={() => setPageIndex(0)}
+                onClick={() => goToPage(0)}
                 disabled={!canPreviousPage}
               >
                 <span className="sr-only">Go to first page</span>
@@ -1227,7 +1204,7 @@ export function InventoryTable({
                 variant="outline"
                 className="size-8"
                 size="icon"
-                onClick={() => setPageIndex((currentPage) => Math.max(0, currentPage - 1))}
+                onClick={() => goToPage(safePageIndex - 1)}
                 disabled={!canPreviousPage}
               >
                 <span className="sr-only">Go to previous page</span>
@@ -1237,7 +1214,7 @@ export function InventoryTable({
                 variant="outline"
                 className="size-8"
                 size="icon"
-                onClick={() => setPageIndex((currentPage) => Math.min(pageCount - 1, currentPage + 1))}
+                onClick={() => goToPage(safePageIndex + 1)}
                 disabled={!canNextPage}
               >
                 <span className="sr-only">Go to next page</span>
@@ -1247,7 +1224,7 @@ export function InventoryTable({
                 variant="outline"
                 className="hidden size-8 lg:flex"
                 size="icon"
-                onClick={() => setPageIndex(pageCount - 1)}
+                onClick={() => goToPage(pageCount - 1)}
                 disabled={!canNextPage}
               >
                 <span className="sr-only">Go to last page</span>
