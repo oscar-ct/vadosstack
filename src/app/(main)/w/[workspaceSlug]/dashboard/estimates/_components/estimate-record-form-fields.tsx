@@ -845,7 +845,7 @@ function MaterialItemsEditor({
                       aria-label={`Material ${index + 1} unit price`}
                       value={item.unitPrice}
                       type="number"
-                      min="1"
+                      min="0"
                       step="0.01"
                       onChange={(event) =>
                         onChange(
