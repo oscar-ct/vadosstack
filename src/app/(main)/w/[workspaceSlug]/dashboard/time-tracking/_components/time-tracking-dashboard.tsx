@@ -283,7 +283,7 @@ function addMinutesToTime(startTime: string, minutesToAdd: number) {
 }
 
 function formatReviewDate(value?: string) {
-  return value ? format(parseISO(value), "MMM d, yyyy") : "Not set";
+  return value ? formatCalendarDate(value, "MMM d, yyyy") : "Not set";
 }
 
 function formatReviewTimeRange(snapshot: TimeEntryReviewSnapshot) {
@@ -2231,7 +2231,7 @@ function getAuditDetails(snapshotValue: unknown, action: string, jobs: JobOption
     {
       key: "workedOn",
       label: "Work date",
-      value: workedOn ? format(parseISO(workedOn), "EEEE, MMM d, yyyy") : "Not recorded",
+      value: workedOn ? formatCalendarDate(workedOn, "EEEE, MMM d, yyyy") : "Not recorded",
     },
     {
       key: "jobId",
