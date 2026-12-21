@@ -554,7 +554,7 @@ export async function saveReturnRefundAction(
                 paymentId: row.paymentId,
                 adjustmentId: source.adjustmentId,
                 orderReturnId: source.returnId,
-                amount: row.amount,
+                amount: row.amount.toFixed(2),
                 merchandiseAmount: row.merchandiseAmount,
                 taxAmount: row.taxAmount,
                 shippingAmount: row.shippingAmount,

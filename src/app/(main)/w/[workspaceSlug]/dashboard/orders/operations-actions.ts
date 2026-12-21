@@ -64,7 +64,7 @@ export async function recordOrderPaymentAction(raw: z.infer<typeof externalMoney
       data: {
         ownerId: auth.workspaceId,
         orderId: input.orderId,
-        amount: input.amount,
+        amount: input.amount.toFixed(2),
         ...splitAmount(
           input.amount,
           remainingPaymentComponents(balance.order, balance.payments, balance.refunds, balance.adjustments),
@@ -225,7 +225,7 @@ export async function recordOrderRefundAction(raw: z.infer<typeof refundSchema>)
         adjustmentId: adjustment?.id,
         ...allocation,
         ...(legacy ? { allocationSource: "estimated" } : {}),
-        amount: input.amount,
+        amount: input.amount.toFixed(2),
         method: input.method,
         reference: input.reference || null,
         idempotencyKey: input.submissionKey,
@@ -357,7 +357,7 @@ export async function recordOrderCreditRefundAction(raw: z.infer<typeof creditRe
           adjustmentId: row.adjustmentId,
           ...allocation,
           ...(legacy ? { allocationSource: "estimated" } : {}),
-          amount: money(row.amount),
+          amount: money(row.amount).toFixed(2),
           method: input.method,
           reference: input.reference || null,
           idempotencyKey: `${input.submissionKey}:${index.toString().padStart(3, "0")}`,

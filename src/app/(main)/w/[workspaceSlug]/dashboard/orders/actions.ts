@@ -330,7 +330,8 @@ export async function createOrderWithInventoryAdjustments(rawInput: CreateOrderI
         data: {
           ownerId: workspaceId,
           orderId: order.id,
-          amount: totals.total,
+          // Send an exact decimal, rather than a floating-point query parameter.
+          amount: totals.total.toFixed(2),
           ...checkComponents(totals.total, {
             merchandiseAmount: totals.subtotal - totals.discountAmount,
             taxAmount: totals.taxAmount,
