@@ -227,13 +227,15 @@ function OrderReceiptPaper({
 
         <div className="mt-1.5 grid justify-items-center gap-0.5">
           <h3 className="font-medium text-base">
-            {originalDocument
-              ? "Original Order"
-              : adjustment
-                ? "Adjusted Order Receipt"
-                : isPaid
-                  ? "Order Receipt"
-                  : "Order Confirmation"}
+            {order.voided
+              ? "Voided Order"
+              : originalDocument
+                ? "Original Order"
+                : adjustment
+                  ? "Adjusted Order Receipt"
+                  : isPaid
+                    ? "Order Receipt"
+                    : "Order Confirmation"}
           </h3>
           <span className="text-neutral-500 text-xs">
             {adjustment

@@ -118,6 +118,24 @@ function ReturnReceiptPdf({ data }: { data: ReturnRefundDocumentData }) {
   return (
     <Document title={`Resolution Receipt ${data.returnNumber}`}>
       <Page size="A4" style={styles.page}>
+        {data.undone ? (
+          <View
+            style={{
+              borderWidth: 1,
+              borderColor: "#fcd34d",
+              backgroundColor: "#fffbeb",
+              padding: 10,
+              marginBottom: 14,
+              gap: 4,
+            }}
+            wrap={false}
+          >
+            <Text style={{ color: "#78350f", fontSize: 13, fontWeight: 700, letterSpacing: 2 }}>UNDONE</Text>
+            <Text style={{ color: "#78350f", fontSize: 9 }}>
+              Historical resolution. Inventory and credit changes reversed; recorded refunds remain.
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.header}>
           <Image src={data.company.logoSrc} style={styles.logo} />
           <Text style={styles.title}>Resolution Receipt</Text>
@@ -175,7 +193,7 @@ function ReturnReceiptPdf({ data }: { data: ReturnRefundDocumentData }) {
             {data.customerPhone ? <Text style={styles.muted}>{data.customerPhone}</Text> : null}
           </View>
           <View style={styles.col}>
-            <Text style={styles.label}>Refund</Text>
+            <Text style={styles.label}>{data.undone ? "Resolution status" : "Refund"}</Text>
             <Text style={styles.value}>{data.refundStatus}</Text>
             {data.refundMethod ? <Text style={styles.muted}>{data.refundMethod}</Text> : null}
             {data.refundReference ? <Text style={styles.muted}>Ref # {data.refundReference}</Text> : null}
@@ -184,11 +202,11 @@ function ReturnReceiptPdf({ data }: { data: ReturnRefundDocumentData }) {
 
         <View style={styles.totals}>
           <View style={styles.totalRow}>
-            <Text style={styles.muted}>Resolved item value</Text>
+            <Text style={styles.muted}>{data.undone ? "Original item value" : "Resolved item value"}</Text>
             <Text>{data.refundSubtotal}</Text>
           </View>
           <View style={styles.totalRow}>
-            <Text style={styles.muted}>Refundable tax</Text>
+            <Text style={styles.muted}>{data.undone ? "Original tax credit" : "Refundable tax"}</Text>
             <Text>{data.refundTax}</Text>
           </View>
           {data.refundDiscount !== "$0.00" ? (
@@ -198,7 +216,7 @@ function ReturnReceiptPdf({ data }: { data: ReturnRefundDocumentData }) {
             </View>
           ) : null}
           <View style={[styles.totalRow, styles.totalFinal]}>
-            <Text>Requested Refund</Text>
+            <Text>{data.undone ? "Recorded refund" : "Requested Refund"}</Text>
             <Text>{data.refundAmount}</Text>
           </View>
           {data.refundExplanation ? (

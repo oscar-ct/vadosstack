@@ -37,7 +37,13 @@ export async function getInventoryItems(
       category: true,
       location: true,
       investments: { where: { kind: "Purchase" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 },
-      _count: { select: { orderItems: true, returnItems: true, stockMovements: true } },
+      _count: {
+        select: {
+          orderItems: true,
+          returnItems: { where: { orderReturn: { reversedAt: null } } },
+          stockMovements: true,
+        },
+      },
     },
     orderBy: [{ product: "asc" }, { id: "asc" }],
   });
@@ -61,8 +67,9 @@ export async function getInventoryItems(
               quantity: true,
               unitCost: true,
               shippedQuantity: true,
-              returnItems: { select: { returnQuantity: true } },
+              returnItems: { where: { orderReturn: { reversedAt: null } }, select: { returnQuantity: true } },
               adjustmentItems: {
+                where: { adjustment: { reversedAt: null } },
                 select: { quantity: true, adjustment: { select: { kind: true } } },
               },
             },
@@ -84,7 +91,10 @@ export async function getInventoryItems(
           inventoryItemId: true,
           quantity: true,
           order: { select: { orderDate: true } },
-          returnItems: { select: { returnQuantity: true, createdAt: true } },
+          returnItems: {
+            where: { orderReturn: { reversedAt: null } },
+            select: { returnQuantity: true, createdAt: true },
+          },
         },
       })
     : [];

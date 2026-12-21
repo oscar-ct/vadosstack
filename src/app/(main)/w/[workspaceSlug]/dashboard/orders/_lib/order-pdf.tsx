@@ -258,13 +258,16 @@ function OrderPdfDocument({ data }: { data: OrderPdfData }) {
   const showShipping =
     data.showShipping ??
     [data.shippingAddressLines.length, data.shippingService, data.trackingNumber, data.estimatedDelivery].some(Boolean);
-  const title = data.originalDocument
-    ? "Original Order"
-    : data.adjustmentSummary
-      ? "Adjusted Order Receipt"
-      : data.isPaid
-        ? "Order Receipt"
-        : "Order Confirmation";
+  const title =
+    data.paymentStatus === "Voided"
+      ? "Voided Order"
+      : data.originalDocument
+        ? "Original Order"
+        : data.adjustmentSummary
+          ? "Adjusted Order Receipt"
+          : data.isPaid
+            ? "Order Receipt"
+            : "Order Confirmation";
   const pages = paginatePdfItems(data.items);
 
   return (

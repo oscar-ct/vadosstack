@@ -17,6 +17,7 @@ import { getRenderedDocumentEmailTemplates } from "@/lib/email-templates";
 import { prisma } from "@/lib/prisma";
 
 import { OrderActions } from "../../_components/order-actions";
+import { OrderCorrections } from "../../_components/order-corrections";
 import { OrderOperations } from "../../_components/order-operations";
 import { ReceiveReturnedItems } from "../../_components/receive-returned-items";
 import { getOrderCustomers, getOrderFormValues, getOrderInventoryItems } from "../../_lib/order-data";
@@ -77,9 +78,18 @@ export default async function Page({ params }: PageProps) {
     include: {
       items: {
         include: {
-          returnItems: { select: { returnQuantity: true, orderReturnId: true, disposition: true } },
-          physicalReturnItems: { select: { receivedQuantity: true, receipt: { select: { orderReturnId: true } } } },
-          adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
+          returnItems: {
+            where: { orderReturn: { reversedAt: null } },
+            select: { returnQuantity: true, orderReturnId: true, disposition: true },
+          },
+          physicalReturnItems: {
+            where: { receipt: { reversedAt: null } },
+            select: { receivedQuantity: true, receipt: { select: { orderReturnId: true } } },
+          },
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            include: { adjustment: { select: { kind: true } } },
+          },
         },
       },
       adjustments: {
@@ -97,7 +107,7 @@ export default async function Page({ params }: PageProps) {
   const savedResolutions = canManageReturns ? await getSavedReturnRefundWorkspaces(workspaceId, orderId) : [];
   const pendingCredit = new Map<string, number>();
   let creditRemaining = Math.round(summary.creditOwed * 100);
-  for (const adjustment of operations.adjustments) {
+  for (const adjustment of operations.adjustments.filter((a) => !a.reversedAt)) {
     const refunded = operations.refunds
       .filter((entry) => entry.adjustmentId === adjustment.id)
       .reduce((sum, entry) => sum + Math.round(Number(entry.amount) * 100), 0);
@@ -134,8 +144,9 @@ export default async function Page({ params }: PageProps) {
       const pending = pendingReturn + (adjustment ? (pendingCredit.get(adjustment.id) ?? 0) : 0);
       const hasCancellation = values.items.some((item) => item.cancelQuantity > 0);
       const hasReturn = values.items.some((item) => item.returnQuantity > 0);
-      const state =
-        pending > 0
+      const state = receipt.reversedAt
+        ? "reversed"
+        : pending > 0
           ? values.refundAmount > 0
             ? "partially_refunded"
             : "requested"
@@ -157,6 +168,9 @@ export default async function Page({ params }: PageProps) {
             getReturnedItemsTax(values) +
             Number(adjustment?.shippingAmount ?? 0),
           reason: receipt.reason ?? adjustment?.reason ?? "",
+          reversal: receipt.reversedAt
+            ? { date: receipt.reversedAt.toISOString(), reason: receipt.reversalReason ?? "" }
+            : undefined,
           values: { ...values, refundState: state },
         },
       ];
@@ -180,8 +194,15 @@ export default async function Page({ params }: PageProps) {
       const refunds = operations.refunds.filter((entry) => entry.adjustmentId === adjustment.id);
       const refunded = refunds.reduce((sum, entry) => sum + Number(entry.amount), 0);
       const pending = pendingCredit.get(adjustment.id) ?? 0;
-      const refundState =
-        pending > 0 ? (refunded > 0 ? "partially_refunded" : "requested") : refunded > 0 ? "succeeded" : "not_required";
+      const refundState = adjustment.reversedAt
+        ? "reversed"
+        : pending > 0
+          ? refunded > 0
+            ? "partially_refunded"
+            : "requested"
+          : refunded > 0
+            ? "succeeded"
+            : "not_required";
       const reference =
         adjustment.kind === "Cancellation" ? `${order.orderNumber} · Cancellation` : `${order.orderNumber} · Credit`;
       const values: ReturnRefundFormValues = {
@@ -246,6 +267,9 @@ export default async function Page({ params }: PageProps) {
         requestedRefund: refunded + pending,
         credit,
         reason: adjustment.reason,
+        reversal: adjustment.reversedAt
+          ? { date: adjustment.reversedAt.toISOString(), reason: "See order correction audit for the recorded reason." }
+          : undefined,
         values,
       });
     }
@@ -286,11 +310,39 @@ export default async function Page({ params }: PageProps) {
   return (
     <OrderWorkspace
       key={operations.version}
+      headerActions={
+        can(authorization.membership, "orders.delete") &&
+        canEdit &&
+        canManageReturns &&
+        can(authorization.membership, "orders.payments.manage") ? (
+          <OrderCorrections
+            orderId={orderId}
+            version={operations.version}
+            status={operations.orderStatus}
+            resolutions={[
+              ...operations.returns.filter((r) => !r.reversedAt).map((r) => ({ id: r.id, label: r.returnNumber })),
+              ...operations.adjustments
+                .filter(
+                  (a) =>
+                    !a.reversedAt &&
+                    a.kind === "Cancellation" &&
+                    !operations.returns.some((r) => a.idempotencyKey === `${r.submissionKey}:cancel`),
+                )
+                .map((a) => ({ id: a.id, label: `Cancellation · ${a.effectiveAt.toISOString().slice(0, 10)}` })),
+            ]}
+          />
+        ) : undefined
+      }
       receiptActions={
         canManageReturns
           ? Object.fromEntries(
               savedResolutions
-                .filter((entry) => entry.returnId && entry.values.items.some((item) => item.returnQuantity > 0))
+                .filter(
+                  (entry) =>
+                    entry.returnId &&
+                    !operations.returns.find((r) => r.id === entry.returnId)?.reversedAt &&
+                    entry.values.items.some((item) => item.returnQuantity > 0),
+                )
                 .map((entry) => [
                   entry.returnId,
                   <ReceiveReturnedItems key={entry.returnId} orderId={orderId} returnId={entry.returnId ?? ""} />,
@@ -341,6 +393,7 @@ export default async function Page({ params }: PageProps) {
             total: Number(operations.total),
             shippingAmount: Number(operations.shippingAmount),
             orderStatus: operations.orderStatus,
+            voidReason: operations.voidReason,
             reservationExpiresAt: operations.reservationExpiresAt?.toISOString() ?? null,
             items: operations.items.map((item) => ({
               id: item.id,
@@ -356,24 +409,26 @@ export default async function Page({ params }: PageProps) {
               discountAmount: Number(item.discountAmount),
               taxAmount: Number(item.taxAmount),
             })),
-            adjustments: operations.adjustments.map((entry) => ({
-              id: entry.id,
-              kind: entry.kind,
-              merchandiseAmount: Number(entry.merchandiseAmount),
-              discountAmount: Number(entry.discountAmount),
-              taxAmount: Number(entry.taxAmount),
-              shippingAmount: Number(entry.shippingAmount),
-              reason: entry.reason,
-              effectiveAt: entry.effectiveAt.toISOString(),
-              items: entry.items.map((item) => ({
-                id: item.id,
-                product: item.orderItem.product,
-                quantity: item.quantity,
-                grossAmount: Number(item.grossAmount),
-                discountAmount: Number(item.discountAmount),
-                taxAmount: Number(item.taxAmount),
+            adjustments: operations.adjustments
+              .filter((a) => !a.reversedAt)
+              .map((entry) => ({
+                id: entry.id,
+                kind: entry.kind,
+                merchandiseAmount: Number(entry.merchandiseAmount),
+                discountAmount: Number(entry.discountAmount),
+                taxAmount: Number(entry.taxAmount),
+                shippingAmount: Number(entry.shippingAmount),
+                reason: entry.reason,
+                effectiveAt: entry.effectiveAt.toISOString(),
+                items: entry.items.map((item) => ({
+                  id: item.id,
+                  product: item.orderItem.product,
+                  quantity: item.quantity,
+                  grossAmount: Number(item.grossAmount),
+                  discountAmount: Number(item.discountAmount),
+                  taxAmount: Number(item.taxAmount),
+                })),
               })),
-            })),
             shippingExpenses: operations.shippingExpenses.map((entry) => ({
               id: entry.id,
               kind: entry.kind,
@@ -399,12 +454,14 @@ export default async function Page({ params }: PageProps) {
               reference: entry.reference,
               batchKey: entry.idempotencyKey.replace(/:\d{3}$/, ""),
             })),
-            returns: operations.returns.map((entry) => ({
-              id: entry.id,
-              returnNumber: entry.returnNumber,
-              refundAmount: Number(entry.refundAmount),
-              refundState: entry.refundState,
-            })),
+            returns: operations.returns
+              .filter((r) => !r.reversedAt)
+              .map((entry) => ({
+                id: entry.id,
+                returnNumber: entry.returnNumber,
+                refundAmount: Number(entry.refundAmount),
+                refundState: entry.refundState,
+              })),
             shipments: operations.shipments.map((entry) => ({
               id: entry.id,
               carrier: entry.carrier,
@@ -417,7 +474,11 @@ export default async function Page({ params }: PageProps) {
           }}
         />
       }
-      editPolicy={getOrderEditPolicy(operations)}
+      editPolicy={getOrderEditPolicy({
+        ...operations,
+        returns: operations.returns.filter((r) => !r.reversedAt),
+        adjustments: operations.adjustments.filter((a) => !a.reversedAt),
+      })}
       canEdit={canEdit && operations.orderStatus === "Active"}
       canOverridePrices={can(authorization.membership, "orders.prices.override")}
       company={company}

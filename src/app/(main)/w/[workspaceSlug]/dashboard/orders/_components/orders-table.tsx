@@ -136,8 +136,8 @@ const filterOptions = [
   },
   {
     value: "cancelled",
-    label: "Cancelled",
-    action: "Fully cancelled orders",
+    label: "Cancelled / voided",
+    action: "Cancelled and mistaken orders",
     icon: XCircle,
     accent: "bg-rose-500/10 text-rose-700 dark:text-rose-300",
   },
@@ -209,7 +209,7 @@ function getPaymentStatusClassName(status: string) {
 function getFulfillmentStatusClassName(status: string) {
   if (status === "Fulfilled") return "border-emerald-200 bg-emerald-50 text-emerald-700";
   if (status === "Partially Fulfilled") return "border-sky-200 bg-sky-50 text-sky-700";
-  if (status === "Cancelled") return "border-rose-200 bg-rose-50 text-rose-700";
+  if (status === "Cancelled" || status === "Voided") return "border-rose-200 bg-rose-50 text-rose-700";
   if (status === "Resolved") return "border-slate-200 bg-slate-50 text-slate-600";
   return "border-amber-200 bg-amber-50 text-amber-700";
 }
@@ -218,7 +218,7 @@ function getDotClassName(status: string) {
   if (status === "Paid" || status === "Fulfilled") return "bg-emerald-600";
   if (status === "Refunded" || status === "Partially Refunded") return "bg-violet-600";
   if (status === "Partially Paid" || status === "Partially Fulfilled") return "bg-sky-600";
-  if (status === "Cancelled") return "bg-rose-600";
+  if (status === "Cancelled" || status === "Voided") return "bg-rose-600";
   if (status === "Resolved" || status === "No payment required") return "bg-slate-500";
   return "bg-amber-600";
 }
@@ -319,7 +319,7 @@ function OrderBalance({ order, mobile = false }: { order: OrderTableItem; mobile
 
 function RefundAmountText({ order }: { order: OrderTableItem }) {
   const refunded = order.summary?.refunded ?? 0;
-  if (refunded <= 0) return null;
+  if (order.orderStatus === "Voided" || refunded <= 0) return null;
   return (
     <div className="font-normal text-muted-foreground text-xs tabular-nums">Refunded {formatCurrency(refunded)}</div>
   );
@@ -327,7 +327,8 @@ function RefundAmountText({ order }: { order: OrderTableItem }) {
 
 function matchesFilter(order: OrderTableItem, filter: OrderFilter) {
   if (filter === "all") return true;
-  if (filter === "cancelled") return order.orderStatus === "Cancelled";
+  if (filter === "cancelled") return order.orderStatus === "Cancelled" || order.orderStatus === "Voided";
+  if (order.orderStatus === "Voided") return false;
   if (filter === "needs-action")
     return (
       (order.summary?.refundDue ?? order.creditOwed) > 0 ||

@@ -68,6 +68,7 @@ function getLineRefund(item: ReturnRefundFormValues["items"][number]) {
 
 function ReturnReceiptPaper({ company, values }: { company: OrderCompany; values: ReturnRefundFormValues }) {
   const returnedItems = values.items.filter((item) => item.returnQuantity > 0 || item.cancelQuantity > 0);
+  const undone = values.refundState === "reversed";
   const includesCancellation = returnedItems.some((item) => item.cancelQuantity > 0);
   const returnedSubtotal = getReturnedItemsSubtotal(values);
   const returnedTax = getReturnedItemsTax(values);
@@ -82,6 +83,14 @@ function ReturnReceiptPaper({ company, values }: { company: OrderCompany; values
       style={{ height: ORDER_RECEIPT_PAPER_HEIGHT, width: ORDER_RECEIPT_PAPER_WIDTH }}
       className="relative flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-950 shadow-xl"
     >
+      {undone ? (
+        <div className="shrink-0 border-amber-300 border-b bg-amber-50 px-5 py-3 text-amber-950">
+          <p className="font-semibold text-sm tracking-widest">UNDONE</p>
+          <p className="mt-1 text-[11px] leading-snug">
+            Historical resolution. Inventory and credit changes reversed; recorded refunds remain.
+          </p>
+        </div>
+      ) : null}
       <header className="grid justify-items-center px-5 pt-4 pb-3 text-center">
         <div className="grid size-10 place-items-center overflow-hidden rounded-lg bg-white">
           <Image
@@ -182,7 +191,7 @@ function ReturnReceiptPaper({ company, values }: { company: OrderCompany; values
           </div>
         </div>
         <div className="text-right">
-          <div className="font-medium text-[11px] text-neutral-500">Refund</div>
+          <div className="font-medium text-[11px] text-neutral-500">{undone ? "Resolution status" : "Refund"}</div>
           <div className="mt-1.5 grid gap-0.5">
             <span className="font-medium text-sm">{resolutionStatusLabel(values.refundState ?? "draft")}</span>
             {refundStatus !== "No Refund" ? (
@@ -197,11 +206,11 @@ function ReturnReceiptPaper({ company, values }: { company: OrderCompany; values
 
       <ReceiptSection className="grid gap-1.5 py-2.5">
         <div className="flex items-center justify-between gap-4 text-xs">
-          <span className="text-neutral-500">Resolved item value</span>
+          <span className="text-neutral-500">{undone ? "Original item value" : "Resolved item value"}</span>
           <span className="tabular-nums">{formatCurrency(returnedSubtotal)}</span>
         </div>
         <div className="flex items-center justify-between gap-4 text-xs">
-          <span className="text-neutral-500">Tax credit</span>
+          <span className="text-neutral-500">{undone ? "Original tax credit" : "Tax credit"}</span>
           <span className="tabular-nums">{formatCurrency(returnedTax)}</span>
         </div>
         {returnedDiscount > 0 ? (
@@ -216,11 +225,13 @@ function ReturnReceiptPaper({ company, values }: { company: OrderCompany; values
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-4 border-neutral-200 border-t pt-2">
           <span className="font-medium">
-            {values.returnStatus === "Returned"
-              ? "Refunded"
-              : refundStatus === "No Refund"
-                ? "Refund"
-                : "Requested Refund"}
+            {undone
+              ? "Recorded refund"
+              : values.returnStatus === "Returned"
+                ? "Refunded"
+                : refundStatus === "No Refund"
+                  ? "Refund"
+                  : "Requested Refund"}
           </span>
           <span className="font-medium text-base tabular-nums">{formatCurrency(refundAmount)}</span>
         </div>

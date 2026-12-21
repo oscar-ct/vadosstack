@@ -9,9 +9,12 @@ export async function getOrderBalance(tx: Prisma.TransactionClient, ownerId: str
   const [order, payments, refunds, adjustments] = await Promise.all([
     tx.order.findFirstOrThrow({ where: { id: orderId, ownerId } }),
     tx.orderPayment.findMany({ where: { orderId, ownerId } }),
-    tx.orderRefund.findMany({ where: { orderId, ownerId, status: "succeeded" } }),
+    tx.orderRefund.findMany({
+      where: { orderId, ownerId, status: "succeeded" },
+      include: { orderReturn: { select: { reversedAt: true } } },
+    }),
     tx.orderAdjustment.findMany({
-      where: { orderId, ownerId },
+      where: { orderId, ownerId, reversedAt: null },
       orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }],
     }),
   ]);
@@ -28,9 +31,10 @@ export async function getOrderBalance(tx: Prisma.TransactionClient, ownerId: str
       }),
     0,
   );
-  const effectiveTotal = Math.max(cents(order.total) - credited, 0);
-  const due = Math.max(effectiveTotal - paid, 0);
-  const creditOwed = Math.max(paid - refunded - effectiveTotal, 0);
+  const effectiveTotal = order.orderStatus === "Voided" ? 0 : Math.max(cents(order.total) - credited, 0);
+  const due =
+    order.orderStatus === "Voided" ? 0 : Math.max(effectiveTotal - paid + cents(order.reinstatedRefundAmount ?? 0), 0);
+  const creditOwed = order.orderStatus === "Voided" ? 0 : Math.max(paid - refunded - effectiveTotal, 0);
   return {
     order,
     payments,
@@ -50,7 +54,12 @@ export async function getOrderBalance(tx: Prisma.TransactionClient, ownerId: str
 
 export async function refreshOrderPaymentStatus(tx: Prisma.TransactionClient, ownerId: string, orderId: string) {
   const balance = await getOrderBalance(tx, ownerId, orderId);
-  const paymentStatus = getRecordedPaymentStatus({ paid: balance.paid, refunded: balance.refunded, due: balance.due });
+  const paymentStatus =
+    cents(balance.order.reinstatedRefundAmount ?? 0) > 0 && balance.due > 0
+      ? balance.paid > balance.refunded
+        ? "Partially Paid"
+        : "Pending"
+      : getRecordedPaymentStatus({ paid: balance.paid, refunded: balance.refunded, due: balance.due });
   const paymentMethod = [...new Set(balance.payments.map((entry) => entry.method))].join(", ") || null;
   const paymentReference =
     balance.payments

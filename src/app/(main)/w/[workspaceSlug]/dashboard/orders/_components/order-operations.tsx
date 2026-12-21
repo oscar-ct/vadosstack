@@ -27,6 +27,7 @@ import {
   recordOrderRefundAction,
   reverseLatestOrderShipmentAction,
 } from "../operations-actions";
+import { CancellationWizard } from "./cancellation-wizard";
 import { FulfillmentWizard } from "./fulfillment-wizard";
 import { OrderHistoryButton } from "./order-history-button";
 import { ShippingExpenseHistory, type ShippingExpenseHistoryEntry } from "./shipping-expense-history";
@@ -39,6 +40,7 @@ export type OrderOperationsData = {
   version: number;
   total: number;
   orderStatus: string;
+  voidReason?: string | null;
   reservationExpiresAt: string | null;
   items: Array<{
     id: string;
@@ -115,6 +117,7 @@ export function OrderOperations({
   const [adjustmentHistoryOpen, setAdjustmentHistoryOpen] = React.useState(false);
   const [fulfillmentHistoryOpen, setFulfillmentHistoryOpen] = React.useState(false);
   const [undoFulfillmentOpen, setUndoFulfillmentOpen] = React.useState(false);
+  const [cancellationOpen, setCancellationOpen] = React.useState(false);
   const [fulfillmentOpen, setFulfillmentOpen] = React.useState(false);
   const [creditRefundAmount, setCreditRefundAmount] = React.useState<string | null>(null);
   const attempts = React.useRef(new Map<string, { signature: string; key: string }>());
@@ -142,8 +145,8 @@ export function OrderOperations({
   ];
   const credited = order.adjustments.reduce((sum, entry) => sum + adjustmentCredit(entry), 0);
   const effectiveTotal = Math.max(order.total - credited, 0);
-  const due = Math.max(effectiveTotal - paid, 0);
-  const creditOwed = Math.max(paid - refunded - effectiveTotal, 0);
+  const due = order.summary.balance;
+  const creditOwed = order.summary.creditOwed;
   const availableAdjustments = order.adjustments
     .map((adjustment) => ({
       ...adjustment,
@@ -250,6 +253,15 @@ export function OrderOperations({
 
   return (
     <section className="grid gap-3" aria-label="Order actions and summary">
+      {order.orderStatus === "Voided" ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-900 text-sm dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100">
+          <p className="font-medium">Voided — excluded from reporting</p>
+          <p>{order.voidReason}</p>
+          <p className="mt-1 text-xs">
+            Original payment and fulfillment history is preserved. Stock corrections are recorded in inventory history.
+          </p>
+        </div>
+      ) : null}
       <div className="grid gap-3 lg:grid-cols-3">
         <StatusCard
           detail={fulfillmentState.detail}
@@ -276,6 +288,11 @@ export function OrderOperations({
             {canRecordFulfillment ? (
               <Button type="button" size="sm" onClick={() => setFulfillmentOpen(true)}>
                 <PackageCheck /> Record fulfillment
+              </Button>
+            ) : null}
+            {canCancel ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => setCancellationOpen(true)}>
+                Cancel order / items
               </Button>
             ) : null}
             {active && (canCancel || (canManageReturns && hasReturnableItems)) ? (
@@ -363,6 +380,18 @@ export function OrderOperations({
           Unpaid stock is held until {<BusinessDateTime value={order.reservationExpiresAt} pattern="MMM d, yyyy" />}.
         </p>
       ) : null}
+      <CancellationWizard
+        orderId={order.id}
+        orderNumber={order.orderNumber}
+        version={order.version}
+        effectiveTotal={effectiveTotal}
+        paid={paid}
+        refunded={refunded}
+        shippingAmount={order.shippingAmount}
+        items={order.items}
+        open={cancellationOpen}
+        onOpenChange={setCancellationOpen}
+      />
       <FulfillmentWizard
         orderId={order.id}
         open={fulfillmentOpen}

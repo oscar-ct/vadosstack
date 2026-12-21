@@ -5,18 +5,20 @@ import { getRecordedPaymentStatus } from "./payment-status";
 type Amount = number | string | { toString(): string };
 type ListOrder = {
   orderStatus: string;
+  reinstatedRefundAmount?: Amount;
   total: Amount;
   reservationExpiresAt: Date | null;
   payments: { amount: Amount }[];
   refunds: { amount: Amount; orderReturnId: string | null }[];
   adjustments: {
+    reversedAt?: Date | null;
     kind: string;
     merchandiseAmount: Amount;
     discountAmount: Amount;
     taxAmount: Amount;
     shippingAmount: Amount;
   }[];
-  returns: { id: string; refundAmount: Amount; refundState: string }[];
+  returns: { reversedAt?: Date | null; id: string; refundAmount: Amount; refundState: string }[];
   items: {
     quantity: number;
     shippedQuantity: number;
@@ -27,7 +29,12 @@ type ListOrder = {
 };
 
 /** Read-only projection of all resolution and money records for an order list. */
-export function getOrderListSummary(order: ListOrder, now = Date.now()) {
+export function getOrderListSummary(source: ListOrder, now = Date.now()) {
+  const order = {
+    ...source,
+    adjustments: source.adjustments.filter((a) => !a.reversedAt),
+    returns: source.orderStatus === "Voided" ? [] : source.returns.filter((r) => !r.reversedAt),
+  };
   const paid = order.payments.reduce((sum, payment) => sum + cents(payment.amount), 0);
   const refunded = order.refunds.reduce((sum, refund) => sum + cents(refund.amount), 0);
   const credited = order.adjustments.reduce(
@@ -41,9 +48,10 @@ export function getOrderListSummary(order: ListOrder, now = Date.now()) {
       }),
     0,
   );
-  const effectiveTotal = Math.max(cents(order.total) - credited, 0);
-  const balance = Math.max(effectiveTotal - paid, 0);
-  const creditOwed = Math.max(paid - refunded - effectiveTotal, 0);
+  const effectiveTotal = order.orderStatus === "Voided" ? 0 : Math.max(cents(order.total) - credited, 0);
+  const balance =
+    order.orderStatus === "Voided" ? 0 : Math.max(effectiveTotal - paid + cents(order.reinstatedRefundAmount ?? 0), 0);
+  const creditOwed = order.orderStatus === "Voided" ? 0 : Math.max(paid - refunded - effectiveTotal, 0);
   // Older return requests may predate adjustment records. Include their remaining
   // refund obligation, subtracting actual refunds linked to each request.
   const pendingRefund = order.returns.reduce((sum, resolution) => {

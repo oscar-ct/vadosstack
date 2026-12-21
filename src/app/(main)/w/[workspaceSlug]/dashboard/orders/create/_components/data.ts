@@ -58,6 +58,7 @@ export type OrderPaymentStatus = (typeof paymentStatuses)[number];
 export type OrderFulfillmentStatus = (typeof fulfillmentStatuses)[number];
 
 export interface OrderFormValues {
+  voided?: boolean;
   adjustmentSummary?: {
     originalTotal: number;
     credited: number;

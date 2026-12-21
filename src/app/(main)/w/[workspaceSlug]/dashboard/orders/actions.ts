@@ -386,11 +386,11 @@ export async function updateOrderWithInventoryAdjustments(orderId: string, rawIn
       where: { id: orderId, ownerId: workspaceId },
       include: {
         items: true,
-        returns: { include: { items: true } },
+        returns: { where: { reversedAt: null }, include: { items: true } },
         shipments: true,
         payments: true,
         refunds: true,
-        adjustments: true,
+        adjustments: { where: { reversedAt: null } },
       },
     });
     requireVersion(existing.version, input.expectedVersion);
@@ -624,9 +624,15 @@ export async function updateOrderStatusesAction(
       where: { id: orderId, ownerId: authorization.workspaceId },
       include: {
         items: {
-          include: { adjustmentItems: { include: { adjustment: { select: { kind: true } } } }, returnItems: true },
+          include: {
+            adjustmentItems: {
+              where: { adjustment: { reversedAt: null } },
+              include: { adjustment: { select: { kind: true } } },
+            },
+            returnItems: { where: { orderReturn: { reversedAt: null } } },
+          },
         },
-        returns: true,
+        returns: { where: { reversedAt: null } },
       },
     });
     requireVersion(order.version, expectedVersion);

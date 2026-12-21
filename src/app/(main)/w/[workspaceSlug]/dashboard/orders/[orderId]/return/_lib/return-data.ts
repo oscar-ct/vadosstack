@@ -45,7 +45,10 @@ async function loadReturnRefundContext(ownerId: string, orderId: string) {
       include: {
         items: {
           include: {
-            adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
+            adjustmentItems: {
+              where: { adjustment: { reversedAt: null } },
+              include: { adjustment: { select: { kind: true } } },
+            },
           },
           orderBy: {
             createdAt: "asc",
@@ -110,6 +113,7 @@ function buildReturnRefundWorkspace(
   if (selectedReturnId && !existingReturn) return null;
   const previousQuantity = (id: string) =>
     order.returns
+      .filter((receipt) => !receipt.reversedAt)
       .flatMap((receipt) => receipt.items)
       .filter((item) => item.orderItemId === id)
       .reduce((sum, item) => sum + item.returnQuantity, 0);
@@ -171,7 +175,7 @@ function buildReturnRefundWorkspace(
     ? {
         returnId: existingReturn.id,
         orderVersion: order.version,
-        refundState: existingReturn.refundState,
+        refundState: existingReturn.reversedAt ? "reversed" : existingReturn.refundState,
         customerEmail: order.customerEmail ?? "",
         customerName: order.customerName ?? "",
         customerNote: existingReturn.customerNote ?? "",
@@ -336,6 +340,7 @@ export async function getReturnRefundDocumentData(
   const { company, values } = data;
 
   return {
+    undone: values.refundState === "reversed",
     company,
     customerEmail: values.customerEmail || null,
     customerName: values.customerName || "Customer",

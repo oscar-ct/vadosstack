@@ -40,6 +40,7 @@ export function remainingPaymentComponents(
   refunds: Array<{
     amount: Value;
     orderReturnId?: string | null;
+    orderReturn?: { reversedAt: Date | null } | null;
     merchandiseAmount?: Value | null;
     taxAmount?: Value | null;
     shippingAmount?: Value | null;
@@ -69,7 +70,7 @@ export function remainingPaymentComponents(
     remaining.taxAmount = money(cents(remaining.taxAmount) - cents(adjustment.taxAmount));
     remaining.shippingAmount = money(cents(remaining.shippingAmount) - cents(adjustment.shippingAmount));
   }
-  for (const refund of refunds.filter((r) => !r.orderReturnId)) {
+  for (const refund of refunds.filter((r) => !r.orderReturnId || r.orderReturn?.reversedAt)) {
     const parts =
       refund.merchandiseAmount != null && refund.taxAmount != null && refund.shippingAmount != null
         ? (refund as Components)

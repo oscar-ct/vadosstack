@@ -11,11 +11,14 @@ export type OrderResolutionRecord = {
   requestedRefund: number;
   credit: number;
   reason: string;
+  reversal?: { date: string; reason: string };
   values: ReturnRefundFormValues;
 };
 
 export function resolutionStatusLabel(state: string) {
   switch (state) {
+    case "reversed":
+      return "Undone";
     case "succeeded":
       return "Refund completed";
     case "requested":
@@ -34,7 +37,9 @@ export function resolutionStatusLabel(state: string) {
 }
 
 export function orderRecordStatus(summary: OrderListSummary, orderStatus: string) {
+  if (orderStatus === "Voided") return "Voided";
   if (summary.refundDue > 0) return "Refund due";
+  if (summary.balance > 0) return "Payment due";
   if (summary.refunded > 0 && summary.netPaid === 0) return "Fully refunded";
   if (orderStatus === "Cancelled") return "Cancelled";
   if (summary.refunded > 0) return "Partially refunded";
@@ -46,13 +51,14 @@ export function orderRecordStatus(summary: OrderListSummary, orderStatus: string
 
 /** Shared table/card labels use ledger facts, rather than cached order labels. */
 export function getOrderDisplayStatuses(summary: OrderListSummary, orderStatus: string) {
+  if (orderStatus === "Voided") return { cancellation: "Voided", payment: null, fulfillment: null };
   const cancelled = orderStatus === "Cancelled" || (summary.activeUnits === 0 && summary.cancelledUnits > 0);
   const paid = summary.netPaid + summary.refunded;
   const payment =
     summary.refundDue > 0
       ? "Refund due"
       : summary.balance > 0
-        ? paid > 0
+        ? summary.netPaid > 0
           ? "Partially Paid"
           : "Pending"
         : summary.pendingRefund > 0 && paid > 0
@@ -83,6 +89,22 @@ export function getOrderDisplayStatuses(summary: OrderListSummary, orderStatus: 
 const displayMoney = (amount: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
 export function getOrderStatusCards(summary: OrderListSummary, orderStatus: string) {
+  if (orderStatus === "Voided")
+    return {
+      fulfillment: {
+        label: "Voided",
+        detail: "Inventory correction recorded; original evidence retained",
+        value: "No fulfillment outstanding",
+        tone: "neutral" as const,
+        percent: 0,
+      },
+      payment: {
+        label: "Voided",
+        detail: "Original payment history retained; excluded from reporting",
+        value: displayMoney(summary.netPaid),
+        tone: "neutral" as const,
+      },
+    };
   const resolved =
     orderStatus !== "Active" ||
     summary.activeUnits === 0 ||
@@ -138,7 +160,7 @@ export function getOrderStatusCards(summary: OrderListSummary, orderStatus: stri
           }
         : summary.balance > 0
           ? {
-              label: paid > 0 ? "Partially paid" : "Payment due",
+              label: summary.netPaid > 0 ? "Partially paid" : "Payment due",
               detail: "Balance still due",
               value: displayMoney(summary.balance),
               tone: paid > 0 ? ("progress" as const) : ("warning" as const),

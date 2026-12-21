@@ -187,12 +187,15 @@ export async function saveReturnRefundAction(
         include: {
           items: {
             include: {
-              adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
+              adjustmentItems: {
+                where: { adjustment: { reversedAt: null } },
+                include: { adjustment: { select: { kind: true } } },
+              },
             },
           },
           payments: { include: { refunds: { where: { status: "succeeded" } } } },
-          returns: { include: { items: true } },
-          physicalReturns: { include: { items: true } },
+          returns: { where: { reversedAt: null }, include: { items: true } },
+          physicalReturns: { where: { reversedAt: null }, include: { items: true } },
         },
       });
       requireVersion(order.version, input.orderVersion);
@@ -402,7 +405,7 @@ export async function saveReturnRefundAction(
         data: {
           ownerId: workspaceId,
           orderId,
-          returnNumber: `${order.orderNumber}-RET-${order.returns.length + 1}`,
+          returnNumber: `${order.orderNumber}-RET-${(await tx.orderReturn.count({ where: { ownerId: workspaceId, orderId } })) + 1}`,
           submissionKey: input.submissionKey,
           submissionHash,
           returnStatus: "Returned",

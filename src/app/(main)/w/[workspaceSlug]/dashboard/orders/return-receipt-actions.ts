@@ -16,7 +16,7 @@ async function loadReceipt(tx: Pick<typeof prisma, "orderReturn">, ownerId: stri
     where: { id: returnId, orderId, ownerId },
     include: { items: true, physicalReceipts: { include: { items: true } }, order: { select: { version: true } } },
   });
-  if (!record || (!record.savedAt && record.returnStatus !== "Returned"))
+  if (!record || record.reversedAt || (!record.savedAt && record.returnStatus !== "Returned"))
     throw new CommerceError("Saved resolution was not found.");
   const items = record.items
     .filter((item) => item.returnQuantity > 0)

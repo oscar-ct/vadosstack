@@ -32,7 +32,13 @@ export async function expireUnpaidOrderHolds(limit = 50, deadline = Date.now() +
         return false;
       const items = await tx.orderItem.findMany({
         where: { orderId: candidate.id, ownerId: candidate.ownerId },
-        include: { adjustmentItems: { include: { adjustment: { select: { kind: true } } } }, returnItems: true },
+        include: {
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            include: { adjustment: { select: { kind: true } } },
+          },
+          returnItems: { where: { orderReturn: { reversedAt: null } } },
+        },
       });
       if (items.some((item) => item.shippedQuantity > 0)) return false;
       const lines = items

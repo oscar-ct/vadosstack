@@ -50,11 +50,14 @@ export async function createCancellationAdjustment(
     include: {
       items: {
         include: {
-          adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
-          returnItems: { select: { returnQuantity: true } },
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            include: { adjustment: { select: { kind: true } } },
+          },
+          returnItems: { where: { orderReturn: { reversedAt: null } }, select: { returnQuantity: true } },
         },
       },
-      adjustments: { where: { kind: "Cancellation" }, select: { shippingAmount: true } },
+      adjustments: { where: { kind: "Cancellation", reversedAt: null }, select: { shippingAmount: true } },
     },
   });
   if (order.orderStatus !== "Active") throw new CommerceError("Only active orders can be cancelled.");

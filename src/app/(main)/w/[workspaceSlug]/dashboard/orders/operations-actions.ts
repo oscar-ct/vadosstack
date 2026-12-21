@@ -149,13 +149,13 @@ export async function recordOrderRefundAction(raw: z.infer<typeof refundSchema>)
       throw new CommerceError("Refund exceeds this payment's refundable balance.");
     const receipt = input.returnId
       ? await tx.orderReturn.findFirst({
-          where: { id: input.returnId, orderId: input.orderId, ownerId: auth.workspaceId },
+          where: { id: input.returnId, orderId: input.orderId, ownerId: auth.workspaceId, reversedAt: null },
         })
       : null;
     if (input.returnId && !receipt) throw new CommerceError("Return was not found for this order.");
     const adjustment = input.adjustmentId
       ? await tx.orderAdjustment.findFirst({
-          where: { id: input.adjustmentId, orderId: input.orderId, ownerId: auth.workspaceId },
+          where: { id: input.adjustmentId, orderId: input.orderId, ownerId: auth.workspaceId, reversedAt: null },
         })
       : null;
     if (input.adjustmentId && !adjustment) throw new CommerceError("Credit adjustment was not found for this order.");
@@ -425,8 +425,11 @@ export async function getOrderFulfillmentAction(orderId: string) {
           product: true,
           quantity: true,
           shippedQuantity: true,
-          returnItems: { select: { returnQuantity: true } },
-          adjustmentItems: { select: { quantity: true, adjustment: { select: { kind: true } } } },
+          returnItems: { where: { orderReturn: { reversedAt: null } }, select: { returnQuantity: true } },
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            select: { quantity: true, adjustment: { select: { kind: true } } },
+          },
         },
       },
     },
@@ -478,8 +481,11 @@ export async function shipOrderItemsAction(raw: z.infer<typeof shipmentSchema>) 
       include: {
         items: {
           include: {
-            returnItems: { select: { returnQuantity: true } },
-            adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
+            returnItems: { where: { orderReturn: { reversedAt: null } }, select: { returnQuantity: true } },
+            adjustmentItems: {
+              where: { adjustment: { reversedAt: null } },
+              include: { adjustment: { select: { kind: true } } },
+            },
           },
         },
       },
@@ -574,7 +580,7 @@ export async function reverseLatestOrderShipmentAction(raw: z.infer<typeof shipm
       where: { id: input.orderId, ownerId: auth.workspaceId },
       include: {
         items: true,
-        returns: true,
+        returns: { where: { reversedAt: null } },
         shipments: {
           include: { items: true, reversal: true },
           orderBy: { shippedAt: "desc" },
@@ -711,8 +717,11 @@ export async function cancelOrderAction(raw: z.infer<typeof operationSchema>) {
           id: true,
           quantity: true,
           shippedQuantity: true,
-          returnItems: { select: { returnQuantity: true } },
-          adjustmentItems: { select: { quantity: true, adjustment: { select: { kind: true } } } },
+          returnItems: { where: { orderReturn: { reversedAt: null } }, select: { returnQuantity: true } },
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            select: { quantity: true, adjustment: { select: { kind: true } } },
+          },
         },
       },
     },

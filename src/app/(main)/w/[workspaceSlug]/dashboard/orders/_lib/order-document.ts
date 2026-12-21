@@ -38,13 +38,16 @@ export async function getOrderDocumentData(
       include: {
         items: {
           include: {
-            adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
+            adjustmentItems: {
+              where: { adjustment: { reversedAt: null } },
+              include: { adjustment: { select: { kind: true } } },
+            },
           },
           orderBy: {
             createdAt: "asc",
           },
         },
-        adjustments: true,
+        adjustments: { where: { reversedAt: null } },
         payments: { select: { amount: true } },
         refunds: { where: { status: "succeeded" }, select: { amount: true } },
       },
@@ -88,7 +91,11 @@ export async function getOrderDocumentData(
   const paid = order.payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
   const refunded = order.refunds.reduce((sum, refund) => sum + Number(refund.amount), 0);
   const effectiveTotal = Math.max(Number(order.total) - credited, 0);
-  const paymentStatus = getRecordedPaymentStatus({ paid, refunded, due: Math.max(effectiveTotal - paid, 0) });
+  const paymentStatus = getRecordedPaymentStatus({
+    paid,
+    refunded,
+    due: Math.max(effectiveTotal - paid + Number(order.reinstatedRefundAmount), 0),
+  });
   const isPaid = paymentStatus === "Paid";
 
   return {
@@ -105,7 +112,7 @@ export async function getOrderDocumentData(
     estimatedDelivery: optionalDate(order.estimatedDelivery),
     footerMessage: order.footerMessage,
     isPaid,
-    paymentStatus,
+    paymentStatus: order.orderStatus === "Voided" ? "Voided" : paymentStatus,
     items: order.items.map((item) => ({
       category: item.category ?? null,
       id: item.id,

@@ -27,7 +27,7 @@ export async function commerceTransaction<T>(operation: (tx: Prisma.TransactionC
 
 export async function lockOrder(tx: Prisma.TransactionClient, ownerId: string, orderId: string) {
   const rows = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM orders WHERE id = ${orderId} AND "ownerId" = ${ownerId} FOR UPDATE
+    SELECT id FROM orders WHERE "orderStatus" <> 'Voided' AND id = ${orderId} AND "ownerId" = ${ownerId} FOR UPDATE
   `;
   if (!rows.length) throw new CommerceError("Order was not found.");
 }
@@ -45,6 +45,7 @@ export async function adjustStock(
     notes?: string;
     idempotencyKey?: string;
     incomingUnitCost?: Prisma.Decimal.Value;
+    outgoingUnitCost?: Prisma.Decimal.Value;
   },
 ) {
   if (!input.quantityChange) return;
@@ -62,11 +63,27 @@ export async function adjustStock(
     where: { id: input.inventoryItemId },
     select: { stock: true, cost: true },
   });
-  const { incomingUnitCost, ...movement } = input;
-  const unitCost = new Prisma.Decimal(input.quantityChange > 0 ? (incomingUnitCost ?? item.cost) : item.cost);
+  const { incomingUnitCost, outgoingUnitCost, ...movement } = input;
+  const unitCost = new Prisma.Decimal(
+    input.quantityChange > 0 ? (incomingUnitCost ?? item.cost) : (outgoingUnitCost ?? item.cost),
+  );
   if (input.quantityChange > 0 && incomingUnitCost !== undefined) {
     const cost = averageInventoryCost(item.stock - input.quantityChange, item.cost, input.quantityChange, unitCost);
     await tx.inventoryItem.update({ where: { id: input.inventoryItemId }, data: { cost } });
+  }
+  if (input.quantityChange < 0 && outgoingUnitCost !== undefined) {
+    const value = new Prisma.Decimal(item.cost)
+      .times(item.stock - input.quantityChange)
+      .plus(unitCost.times(input.quantityChange));
+    if (!value.isFinite() || value.isNegative())
+      throw new CommerceError(
+        "Inventory costs changed; review the acquisition costs before undoing this stock receipt.",
+      );
+    if (item.stock > 0)
+      await tx.inventoryItem.update({
+        where: { id: input.inventoryItemId },
+        data: { cost: value.div(item.stock).toDecimalPlaces(10) },
+      });
   }
   await tx.inventoryStockMovement.create({ data: { ...movement, unitCost, balanceAfter: item.stock } });
 }

@@ -2,6 +2,9 @@
 
 import { type ReactNode, useState } from "react";
 
+import { Undo2 } from "lucide-react";
+
+import { BusinessDateTime } from "@/components/business-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { OrderResolutionRecord } from "@/lib/commerce/order-resolution";
@@ -60,11 +63,37 @@ export function OrderResolutionPanel({
                   <span className="text-muted-foreground">
                     {record.kind === "Mixed" ? "Cancellation & return" : record.kind}
                   </span>
-                  <span>{resolutionStatusLabel(record.refundState)}</span>
+                  <span
+                    className={
+                      record.refundState === "reversed" ? "font-medium text-amber-800 dark:text-amber-200" : undefined
+                    }
+                  >
+                    {resolutionStatusLabel(record.refundState)}
+                  </span>
                 </span>
               </button>
             ))}
           </fieldset>
+        ) : null}
+        {selected.reversal ? (
+          <div
+            role="note"
+            aria-label="Resolution undone"
+            className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
+          >
+            <Undo2 className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+            <div className="grid min-w-0 gap-1 text-sm">
+              <p className="font-medium">Resolution undone</p>
+              <p className="text-xs">
+                <BusinessDateTime value={selected.reversal.date} />
+              </p>
+              <p className="whitespace-pre-wrap break-words">{selected.reversal.reason}</p>
+              <p className="mt-1 text-xs leading-relaxed">
+                Inventory and credit changes reversed. Recorded refunds remain in payment history. The details below are
+                historical.
+              </p>
+            </div>
+          </div>
         ) : null}
         <div className={cn("grid gap-4", records.length > 1 && "border-t pt-4")}>
           <p className="text-muted-foreground text-xs">
@@ -74,7 +103,16 @@ export function OrderResolutionPanel({
             <h3 className="font-medium text-sm" aria-live="polite">
               {selected.reference}
             </h3>
-            <Badge variant="outline">{resolutionStatusLabel(selected.refundState)}</Badge>
+            <Badge
+              variant="outline"
+              className={
+                selected.reversal
+                  ? "border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+                  : undefined
+              }
+            >
+              {resolutionStatusLabel(selected.refundState)}
+            </Badge>
           </div>
           {selected.reason ? (
             <div className="grid gap-1 text-sm">
@@ -103,14 +141,16 @@ export function OrderResolutionPanel({
           ) : null}
           <dl className="grid gap-2 rounded-lg bg-muted/40 p-3 text-sm tabular-nums">
             <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Resolved value</dt>
+              <dt className="text-muted-foreground">
+                {selected.reversal ? "Original resolved value" : "Resolved value"}
+              </dt>
               <dd>{formatCurrency(selected.credit)}</dd>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Refunded</dt>
+              <dt className="text-muted-foreground">{selected.reversal ? "Recorded refund" : "Refunded"}</dt>
               <dd>{formatCurrency(selected.refunded)}</dd>
             </div>
-            {selected.requestedRefund > selected.refunded ? (
+            {!selected.reversal && selected.requestedRefund > selected.refunded ? (
               <div className="flex items-center justify-between gap-3 text-amber-700">
                 <dt>Refund pending</dt>
                 <dd>{formatCurrency(selected.requestedRefund - selected.refunded)}</dd>

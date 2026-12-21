@@ -67,6 +67,7 @@ export type ReturnRefundFormValues = {
 };
 
 export type ReturnRefundDocumentData = {
+  undone?: boolean;
   company: OrderCompany;
   customerEmail: string | null;
   customerName: string;

@@ -80,7 +80,7 @@ export const PERMISSION_GROUPS = [
       { key: "orders.create", label: "Create orders" },
       { key: "orders.update", label: "Edit orders" },
       { key: "orders.prices.override", label: "Override inventory prices on orders" },
-      { key: "orders.delete", label: "Delete orders" },
+      { key: "orders.delete", label: "Correct mistaken orders" },
       { key: "orders.returns.manage", label: "Manage returns" },
       { key: "orders.payments.manage", label: "Record external order payments and refunds" },
       { key: "inventory.view", label: "View inventory" },

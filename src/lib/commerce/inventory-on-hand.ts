@@ -11,12 +11,12 @@ export async function getInventoryOnHand(
     Array<{ available: bigint; reserved: bigint; units: bigint; cost: Prisma.Decimal; retail: Prisma.Decimal }>
   >`
     WITH returns AS (
-      SELECT "orderItemId", SUM("returnQuantity") AS qty FROM order_return_items
-      WHERE "ownerId"=${ownerId} GROUP BY "orderItemId"
+      SELECT i."orderItemId", SUM(i."returnQuantity") AS qty FROM order_return_items i JOIN order_returns r ON r.id=i."orderReturnId"
+      WHERE r."reversedAt" IS NULL AND i."ownerId"=${ownerId} GROUP BY i."orderItemId"
     ), cancellations AS (
       SELECT i."orderItemId", SUM(i.quantity) AS qty FROM order_adjustment_items i
       JOIN order_adjustments a ON a.id=i."adjustmentId" AND a."ownerId"=i."ownerId"
-      WHERE i."ownerId"=${ownerId} AND a.kind='Cancellation' GROUP BY i."orderItemId"
+      WHERE i."ownerId"=${ownerId} AND a.kind='Cancellation' AND a."reversedAt" IS NULL GROUP BY i."orderItemId"
     ), reserved AS (
       SELECT i."inventoryItemId", SUM(GREATEST(i.quantity-COALESCE(c.qty,0)-GREATEST(i."shippedQuantity",COALESCE(r.qty,0)),0)) AS qty,
         SUM(GREATEST(i.quantity-COALESCE(c.qty,0)-GREATEST(i."shippedQuantity",COALESCE(r.qty,0)),0) * COALESCE(i."unitCost", inv.cost)) AS cost

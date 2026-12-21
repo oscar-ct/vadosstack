@@ -68,16 +68,27 @@ export async function getOrderTableItems(
           product: true,
           quantity: true,
           shippedQuantity: true,
-          returnItems: { select: { orderReturnId: true, returnQuantity: true, disposition: true } },
-          physicalReturnItems: { select: { receivedQuantity: true, receipt: { select: { orderReturnId: true } } } },
-          adjustmentItems: { select: { quantity: true, adjustment: { select: { kind: true } } } },
+          returnItems: {
+            where: { orderReturn: { reversedAt: null } },
+            select: { orderReturnId: true, returnQuantity: true, disposition: true },
+          },
+          physicalReturnItems: {
+            where: { receipt: { reversedAt: null } },
+            select: { receivedQuantity: true, receipt: { select: { orderReturnId: true } } },
+          },
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            select: { quantity: true, adjustment: { select: { kind: true } } },
+          },
         },
       },
       payments: { select: { amount: true } },
       refunds: { where: { status: "succeeded" }, select: { amount: true, orderReturnId: true } },
       adjustments: {
+        where: { reversedAt: null },
         select: {
           kind: true,
+          reversedAt: true,
           merchandiseAmount: true,
           discountAmount: true,
           taxAmount: true,
@@ -99,6 +110,7 @@ export async function getOrderTableItems(
           refundStatus: true,
           returnNumber: true,
           refundState: true,
+          reversedAt: true,
         },
       },
     },
@@ -106,7 +118,7 @@ export async function getOrderTableItems(
   });
 
   return orders.map((order) => {
-    const orderReturn = order.returns[0];
+    const orderReturn = order.returns.find((r) => !r.reversedAt);
     const summary = getOrderListSummary(order);
     const fulfillmentItems = order.items
       .map((item) => ({
@@ -214,13 +226,16 @@ export async function getOrderFormValues(ownerId: string, orderId: string): Prom
     include: {
       items: {
         include: {
-          adjustmentItems: { include: { adjustment: { select: { kind: true } } } },
+          adjustmentItems: {
+            where: { adjustment: { reversedAt: null } },
+            include: { adjustment: { select: { kind: true } } },
+          },
         },
         orderBy: {
           createdAt: "asc",
         },
       },
-      adjustments: true,
+      adjustments: { where: { reversedAt: null } },
       payments: { select: { amount: true } },
       refunds: { where: { status: "succeeded" }, select: { amount: true } },
     },
@@ -270,6 +285,7 @@ export async function getOrderFormValues(ownerId: string, orderId: string): Prom
     deliveryMethod: hasOrderShipping({ ...order, shippingAmount: Number(order.shippingAmount) })
       ? "delivery"
       : "pickup",
+    voided: order.orderStatus === "Voided",
     expectedVersion: order.version,
     apartment: order.shippingLine2 ?? "",
     city: order.shippingCity ?? "",
@@ -308,7 +324,11 @@ export async function getOrderFormValues(ownerId: string, orderId: string): Prom
     orderNumber: order.orderNumber,
     paymentMethod: order.paymentMethod ?? "",
     paymentReference: order.paymentReference ?? "",
-    paymentStatus: getRecordedPaymentStatus({ paid, refunded, due: Math.max(effectiveTotal - paid, 0) }),
+    paymentStatus: getRecordedPaymentStatus({
+      paid,
+      refunded,
+      due: Math.max(effectiveTotal - paid + Number(order.reinstatedRefundAmount), 0),
+    }),
     shipping: Number(order.shippingAmount),
     state: order.shippingState ?? "",
     streetAddress: order.shippingLine1 ?? "",

@@ -23,7 +23,9 @@ export function getOrderEditPolicy(order: {
     order.fulfillmentStatus === "Fulfilled" ||
     order.fulfillmentStatus === "Partially Fulfilled";
   const reason = cancelled
-    ? "This order is cancelled."
+    ? order.orderStatus === "Voided"
+      ? "This order was voided and cannot be edited."
+      : "This order is cancelled."
     : order.payments.length > 0
       ? "This order has recorded payments."
       : fulfillmentRecorded
