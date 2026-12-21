@@ -1,19 +1,17 @@
 import { PackageCheck, Plus } from "lucide-react";
 
 import { AuthRequiredState } from "@/components/auth-required-state";
-import { CommerceIndexControls } from "@/components/commerce-index-controls";
 import { PermissionDisabledButton } from "@/components/permission-disabled-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { WorkspaceLink as Link } from "@/components/workspace-path-provider";
 import { can, getPermittedDashboardAuthorization } from "@/lib/authorization";
-import { orderListWhere } from "@/lib/commerce/order-filter";
-import { prisma } from "@/lib/prisma";
+import { type OrderPageParams, paginateOrders } from "@/lib/commerce/order-pagination";
 
 import { OrdersTable } from "./_components/orders-table";
 import { getOrderTableItems } from "./_lib/order-data";
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<OrderPageParams> }) {
   const authorization = await getPermittedDashboardAuthorization("orders.view");
 
   if (!authorization) {
@@ -27,11 +25,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
 
   const params = await searchParams;
   const q = (params.q ?? "").trim().slice(0, 200);
-  const total = await prisma.order.count({
-    where: orderListWhere(authorization.workspaceId, q),
-  });
-  const page = Math.min(Math.max(1, Math.trunc(Number(params.page)) || 1), Math.max(1, Math.ceil(total / 50)));
-  const orders = await getOrderTableItems(authorization.workspaceId, { q, page });
+  const result = paginateOrders(await getOrderTableItems(authorization.workspaceId, { q, all: true }), params);
   const canCreate = can(authorization.membership, "orders.create");
   const canExport = can(authorization.membership, "reports.export");
   const canManageReturns = can(authorization.membership, "orders.returns.manage");
@@ -66,13 +60,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
         </CardAction>
       </CardHeader>
       <CardContent>
-        <CommerceIndexControls path="/dashboard/orders" query={q} page={page} total={total} showSearch={false} />
         <OrdersTable
           canExport={canExport}
           canManageReturns={canManageReturns}
           canUpdate={canUpdate}
           exportSlotId={canExport ? "orders-export-action" : undefined}
-          orders={orders}
+          orders={result.orders}
+          pagination={result.pagination}
           query={q}
         />
       </CardContent>

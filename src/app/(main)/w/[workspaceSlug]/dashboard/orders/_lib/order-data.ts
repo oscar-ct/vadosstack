@@ -55,12 +55,11 @@ export async function getOrderCustomers(ownerId: string): Promise<OrderCustomer[
 
 export async function getOrderTableItems(
   ownerId: string,
-  options: { q?: string; page?: number } = {},
+  options: { q?: string; page?: number; all?: boolean } = {},
 ): Promise<OrderTableItem[]> {
   const orders = await prisma.order.findMany({
     where: orderListWhere(ownerId, options.q),
-    take: 50,
-    skip: ((options.page ?? 1) - 1) * 50,
+    ...(options.all ? {} : { take: 50, skip: ((options.page ?? 1) - 1) * 50 }),
     include: {
       items: {
         select: {

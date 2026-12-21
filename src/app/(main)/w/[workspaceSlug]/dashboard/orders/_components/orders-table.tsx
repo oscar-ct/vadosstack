@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import { useSearchParams } from "next/navigation";
+
 import {
   ArrowDownUp,
   CheckCircle2,
@@ -11,6 +13,7 @@ import {
   ChevronsRight,
   CircleAlert,
   Layers3,
+  LoaderCircle,
   MoreHorizontal,
   PackageCheck,
   RotateCcw,
@@ -49,9 +52,11 @@ import { useCommerceSearch } from "@/components/use-commerce-search";
 import { useWorkspaceRouter as useRouter } from "@/components/workspace-path-provider";
 import { formatCalendarDate } from "@/lib/business-time";
 import type { OrderListSummary } from "@/lib/commerce/order-list-summary";
+import type { OrderFilter, OrderPagination, OrderSort } from "@/lib/commerce/order-pagination";
 import { getOrderDisplayStatuses } from "@/lib/commerce/order-resolution";
 import { cn, formatCurrency } from "@/lib/utils";
 
+import { getAllOrderExportRowsAction } from "../export-actions";
 import { FulfillmentWizard } from "./fulfillment-wizard";
 
 export type OrderPaymentStatus = import("../create/_components/data").OrderPaymentStatus;
@@ -80,23 +85,6 @@ export type OrderTableItem = {
   nextAction: "Cancelled" | "Refund customer" | "Collect payment" | "Complete refund" | "Fulfill items" | "Complete";
   total: number;
 };
-
-type OrderFilter = "all" | "needs-action" | "fulfillment" | "returns" | "completed" | "cancelled";
-type OrderSort =
-  | "customer-asc"
-  | "customer-desc"
-  | "collected-asc"
-  | "collected-desc"
-  | "discounts-asc"
-  | "discounts-desc"
-  | "newest"
-  | "oldest"
-  | "order-asc"
-  | "order-desc"
-  | "status-asc"
-  | "status-desc"
-  | "total-asc"
-  | "total-desc";
 
 const filterOptions = [
   {
@@ -156,8 +144,8 @@ const sortOptions: Array<{ label: string; value: OrderSort }> = [
   { value: "oldest", label: "Oldest first" },
   { value: "total-asc", label: "Value low-high" },
   { value: "total-desc", label: "Value high-low" },
-  { value: "discounts-asc", label: "Discounts low-high" },
-  { value: "discounts-desc", label: "Discounts high-low" },
+  { value: "discounts-asc", label: "Balance low-high" },
+  { value: "discounts-desc", label: "Balance high-low" },
   { value: "collected-asc", label: "Collected low-high" },
   { value: "collected-desc", label: "Collected high-low" },
   { value: "order-asc", label: "Order number A-Z" },
@@ -325,29 +313,6 @@ function RefundAmountText({ order }: { order: OrderTableItem }) {
   );
 }
 
-function matchesFilter(order: OrderTableItem, filter: OrderFilter) {
-  if (filter === "all") return true;
-  if (filter === "cancelled") return order.orderStatus === "Cancelled" || order.orderStatus === "Voided";
-  if (order.orderStatus === "Voided") return false;
-  if (filter === "needs-action")
-    return (
-      (order.summary?.refundDue ?? order.creditOwed) > 0 ||
-      (order.summary?.pendingRefund ?? 0) > 0 ||
-      (order.orderStatus === "Active" && order.nextAction !== "Complete")
-    );
-  if (filter === "returns")
-    return order.summary
-      ? order.summary.hasReturnActivity ||
-          order.summary.refunded > 0 ||
-          order.summary.refundDue > 0 ||
-          order.summary.pendingRefund > 0
-      : Boolean(order.returnNumber) || order.creditOwed > 0.001;
-  if (order.orderStatus !== "Active") return false;
-  if (filter === "fulfillment") return order.nextAction === "Fulfill items";
-  if (filter === "completed") return order.nextAction === "Complete";
-  return true;
-}
-
 function shouldIgnoreRowClick(target: EventTarget | null) {
   return target instanceof HTMLElement
     ? !!target.closest("a, button, input, label, select, textarea, [data-row-click-ignore]")
@@ -485,6 +450,7 @@ export function OrdersTable({
   exportSlotId,
   orders,
   query,
+  pagination,
 }: {
   canExport?: boolean;
   canManageReturns?: boolean;
@@ -492,80 +458,36 @@ export function OrdersTable({
   exportSlotId?: string;
   orders: OrderTableItem[];
   query: string;
+  pagination: OrderPagination;
 }) {
   const router = useRouter();
-  const [activeFilter, setActiveFilter] = React.useState<OrderFilter>("all");
-  const [pageIndex, setPageIndex] = React.useState(0);
-  const [pageSize, setPageSize] = React.useState(20);
-  const [searchQuery, setSearchQuery] = useCommerceSearch("/dashboard/orders", query);
-  const [sortValue, setSortValue] = React.useState<OrderSort>("newest");
-  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
+  const searchParams = useSearchParams();
+  const [searchQuery, setSearchQuery, resetSearch, isSearching] = useCommerceSearch("/dashboard/orders", query);
+  const activeFilter = pagination.status;
+  const sortValue = pagination.sort;
+  const pageSize = pagination.pageSize;
+  const pageCount = pagination.pages;
+  const safePageIndex = pagination.page - 1;
+  const paginatedOrders = orders;
+  const selectionScope = JSON.stringify([query, pagination.page, pagination.pageSize, activeFilter, sortValue]);
+  const [selection, setSelection] = React.useState<{ scope: string; ids: Set<string> }>(() => ({
+    scope: selectionScope,
+    ids: new Set(),
+  }));
+  const selectedIds = selection.scope === selectionScope ? selection.ids : new Set<string>();
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const workflowCards = React.useMemo(
-    () =>
-      filterOptions.map((option) => {
-        const matching = orders.filter((order) => matchesFilter(order, option.value));
-        return {
-          ...option,
-          count: matching.length,
-        };
-      }),
-    [orders],
-  );
-  const filteredOrders = React.useMemo(() => {
-    const visibleOrders = orders.filter((order) => matchesFilter(order, activeFilter));
-
-    return [...visibleOrders].sort((left, right) => {
-      const leftTime = new Date(left.orderedAt).getTime();
-      const rightTime = new Date(right.orderedAt).getTime();
-
-      if (sortValue === "customer-asc") return left.customerName.localeCompare(right.customerName);
-      if (sortValue === "customer-desc") return right.customerName.localeCompare(left.customerName);
-      if (sortValue === "oldest") return leftTime - rightTime;
-      if (sortValue === "total-asc") return left.originalValue - right.originalValue;
-      if (sortValue === "total-desc") return right.originalValue - left.originalValue;
-      if (sortValue === "discounts-asc")
-        return (
-          left.discounts -
-          (left.summary?.refundDue ?? left.creditOwed) -
-          (right.discounts - (right.summary?.refundDue ?? right.creditOwed))
-        );
-      if (sortValue === "discounts-desc")
-        return (
-          right.discounts -
-          (right.summary?.refundDue ?? right.creditOwed) -
-          (left.discounts - (left.summary?.refundDue ?? left.creditOwed))
-        );
-      if (sortValue === "collected-asc") return left.collected - right.collected;
-      if (sortValue === "collected-desc") return right.collected - left.collected;
-      if (sortValue === "order-asc")
-        return left.orderNumber.localeCompare(right.orderNumber, undefined, { numeric: true });
-      if (sortValue === "order-desc")
-        return right.orderNumber.localeCompare(left.orderNumber, undefined, { numeric: true });
-      if (sortValue === "status-asc") {
-        return `${left.paymentStatus} ${left.fulfillmentStatus}`.localeCompare(
-          `${right.paymentStatus} ${right.fulfillmentStatus}`,
-        );
-      }
-      if (sortValue === "status-desc") {
-        return `${right.paymentStatus} ${right.fulfillmentStatus}`.localeCompare(
-          `${left.paymentStatus} ${left.fulfillmentStatus}`,
-        );
-      }
-      return rightTime - leftTime;
-    });
-  }, [activeFilter, orders, sortValue]);
-  const pageCount = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
-  const safePageIndex = Math.min(pageIndex, pageCount - 1);
-  const paginatedOrders = filteredOrders.slice(safePageIndex * pageSize, safePageIndex * pageSize + pageSize);
+  const workflowCards = filterOptions.map((option) => ({ ...option, count: pagination.counts[option.value] }));
   const selectedOrders = orders.filter((order) => selectedIds.has(order.id));
   const allVisibleSelected = paginatedOrders.length > 0 && paginatedOrders.every((order) => selectedIds.has(order.id));
   const someVisibleSelected = paginatedOrders.some((order) => selectedIds.has(order.id));
   const exportMenu = (
     <CsvExportMenu
+      pageOnly
+      getAllRows={getAllOrderExportRowsAction}
+      allRowsSummary="Every order in this workspace, including cancelled and voided orders. Ignores search, workflow filters, and pagination."
       allRows={orders}
       columns={orderExportColumns}
-      currentRows={filteredOrders}
+      currentRows={orders}
       filenamePrefix="orders"
       selectedRows={selectedOrders}
       triggerClassName={exportSlotId ? "hidden w-7 px-0 sm:w-auto sm:px-2.5 md:flex" : undefined}
@@ -573,26 +495,26 @@ export function OrdersTable({
   );
 
   function toggleOrder(orderId: string, checked: boolean) {
-    setSelectedIds((currentIds) => {
-      const nextIds = new Set(currentIds);
+    setSelection((current) => {
+      const nextIds = new Set(current.scope === selectionScope ? current.ids : []);
 
       if (checked) nextIds.add(orderId);
       else nextIds.delete(orderId);
 
-      return nextIds;
+      return { scope: selectionScope, ids: nextIds };
     });
   }
 
   function toggleVisibleOrders(checked: boolean) {
-    setSelectedIds((currentIds) => {
-      const nextIds = new Set(currentIds);
+    setSelection((current) => {
+      const nextIds = new Set(current.scope === selectionScope ? current.ids : []);
 
       for (const order of paginatedOrders) {
         if (checked) nextIds.add(order.id);
         else nextIds.delete(order.id);
       }
 
-      return nextIds;
+      return { scope: selectionScope, ids: nextIds };
     });
   }
 
@@ -604,42 +526,45 @@ export function OrdersTable({
     router.prefetch(`/dashboard/orders/${order.id}/edit`);
   }
 
+  function updateParams(changes: Record<string, string | null>) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("page");
+    const draftQuery = searchQuery.trim().slice(0, 200);
+    resetSearch(changes.q === null ? "" : searchQuery);
+    if (draftQuery) params.set("q", draftQuery);
+    else params.delete("q");
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || value === "all") params.delete(key);
+      else params.set(key, value);
+    }
+    const paging = changes.page !== undefined || changes.pageSize !== undefined;
+    router.push(`/dashboard/orders?${params}${paging ? "#order-records" : ""}`, { scroll: paging });
+  }
   function clearFilters() {
-    setActiveFilter("all");
-    setPageIndex(0);
-    setSearchQuery("");
-    setSortValue("newest");
+    updateParams({ q: null, status: null, sort: null });
   }
-
   function updateFilter(value: OrderFilter) {
-    setActiveFilter(value);
-    setPageIndex(0);
+    updateParams({ status: value });
   }
-
   function updateSearch(value: string) {
     setSearchQuery(value);
-    setPageIndex(0);
   }
-
   function updateSort(value: OrderSort) {
-    setSortValue(value);
-    setPageIndex(0);
+    updateParams({ sort: value });
   }
-
+  function goToPage(index: number) {
+    updateParams({ page: String(index + 1) });
+  }
   const hasFilters = activeFilter !== "all" || Boolean(normalizedQuery) || sortValue !== "newest";
   const canPreviousPage = safePageIndex > 0;
   const canNextPage = safePageIndex < pageCount - 1;
-  const pageStart = filteredOrders.length ? safePageIndex * pageSize + 1 : 0;
-  const pageEnd = Math.min(filteredOrders.length, safePageIndex * pageSize + paginatedOrders.length);
-
-  React.useEffect(() => {
-    if (pageIndex > pageCount - 1) setPageIndex(pageCount - 1);
-  }, [pageCount, pageIndex]);
+  const pageStart = pagination.total ? safePageIndex * pageSize + 1 : 0;
+  const pageEnd = Math.min(pagination.total, pagination.page * pageSize);
 
   return (
     <>
       {exportSlotId && canExport ? <CsvExportSlot id={exportSlotId}>{exportMenu}</CsvExportSlot> : null}
-      <div className="grid gap-4">
+      <div id="order-records" className="grid scroll-mt-20 gap-4">
         <fieldset
           className="grid min-w-0 grid-cols-2 gap-1.5 sm:grid-cols-3 sm:gap-2 xl:grid-cols-6"
           aria-label="Order workflow"
@@ -677,15 +602,23 @@ export function OrdersTable({
             );
           })}
         </fieldset>
-        {orders.length === 50 ? (
-          <p className="text-muted-foreground text-xs">
-            Summary reflects the orders on this page. Workflow groups can overlap.
-          </p>
-        ) : null}
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full lg:w-80">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              {isSearching ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
+                />
+              ) : (
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+              )}
+              <span role="status" className="sr-only">
+                {isSearching ? "Searching orders…" : ""}
+              </span>
               <Input
                 className="h-7 rounded-[min(var(--radius-md),12px)] pl-8"
                 value={searchQuery}
@@ -907,7 +840,7 @@ export function OrdersTable({
         </div>
 
         <div className="grid gap-3 md:hidden">
-          {filteredOrders.length ? (
+          {pagination.total ? (
             paginatedOrders.map((order) => (
               <MobileOrderCard
                 key={order.id}
@@ -923,12 +856,12 @@ export function OrdersTable({
         </div>
 
         <div className="text-muted-foreground text-sm">
-          Showing {pageStart}-{pageEnd} of {filteredOrders.length} filtered orders.
+          Showing {pageStart}-{pageEnd} of {pagination.total} filtered orders.
         </div>
 
         <div className="flex flex-col gap-3 px-1 sm:flex-row sm:items-center sm:justify-between">
           <div className="hidden flex-1 text-muted-foreground text-sm lg:flex">
-            {selectedIds.size} of {filteredOrders.length} row(s) selected.
+            {selectedIds.size} of {pagination.total} row(s) selected.
           </div>
           <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:gap-8 lg:w-fit">
             <div className="hidden items-center gap-2 lg:flex">
@@ -938,8 +871,7 @@ export function OrdersTable({
               <Select
                 value={`${pageSize}`}
                 onValueChange={(value) => {
-                  setPageSize(Number(value));
-                  setPageIndex(0);
+                  updateParams({ pageSize: value });
                 }}
               >
                 <SelectTrigger size="sm" className="w-20" id="orders-rows-per-page">
@@ -964,7 +896,7 @@ export function OrdersTable({
                 variant="outline"
                 className="hidden size-8 lg:flex"
                 size="icon"
-                onClick={() => setPageIndex(0)}
+                onClick={() => goToPage(0)}
                 disabled={!canPreviousPage}
               >
                 <span className="sr-only">Go to first page</span>
@@ -974,7 +906,7 @@ export function OrdersTable({
                 variant="outline"
                 className="size-8"
                 size="icon"
-                onClick={() => setPageIndex((currentPage) => Math.max(0, currentPage - 1))}
+                onClick={() => goToPage(safePageIndex - 1)}
                 disabled={!canPreviousPage}
               >
                 <span className="sr-only">Go to previous page</span>
@@ -984,7 +916,7 @@ export function OrdersTable({
                 variant="outline"
                 className="size-8"
                 size="icon"
-                onClick={() => setPageIndex((currentPage) => Math.min(pageCount - 1, currentPage + 1))}
+                onClick={() => goToPage(safePageIndex + 1)}
                 disabled={!canNextPage}
               >
                 <span className="sr-only">Go to next page</span>
@@ -994,7 +926,7 @@ export function OrdersTable({
                 variant="outline"
                 className="hidden size-8 lg:flex"
                 size="icon"
-                onClick={() => setPageIndex(pageCount - 1)}
+                onClick={() => goToPage(pageCount - 1)}
                 disabled={!canNextPage}
               >
                 <span className="sr-only">Go to last page</span>
